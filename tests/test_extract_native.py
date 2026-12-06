@@ -89,7 +89,7 @@ def test_exports_are_read_from_the_dynamic_symbol_table(tmp_path):
     path = tmp_path / "libgame.so"
     path.write_bytes(make_elf(["JNI_OnLoad", "Java_com_example_Native_run", "helper"]))
     info = read_elf(path)
-    assert info.machine == "arm64-v8a"
+    assert info.machine == "arm64"
     assert info.exported_functions == ("JNI_OnLoad", "Java_com_example_Native_run", "helper")
     assert info.jni_classes == ("com.example.Native",)
     assert info.registers_natives_dynamically
