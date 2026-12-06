@@ -1,0 +1,164 @@
+{
+  "$defs": {
+    "Graded_Impact_": {
+      "additionalProperties": false,
+      "properties": {
+        "grade": {
+          "$ref": "#/$defs/Impact"
+        },
+        "rationale": {
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        }
+      },
+      "required": [
+        "grade",
+        "rationale"
+      ],
+      "title": "Graded[Impact]",
+      "type": "object"
+    },
+    "Graded_Likelihood_": {
+      "additionalProperties": false,
+      "properties": {
+        "grade": {
+          "$ref": "#/$defs/Likelihood"
+        },
+        "rationale": {
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        }
+      },
+      "required": [
+        "grade",
+        "rationale"
+      ],
+      "title": "Graded[Likelihood]",
+      "type": "object"
+    },
+    "Impact": {
+      "description": "요구 명세서 6.2절.",
+      "enum": [
+        "치명",
+        "높음",
+        "중간",
+        "낮음"
+      ],
+      "title": "Impact",
+      "type": "string"
+    },
+    "Likelihood": {
+      "description": "요구 명세서 6.1절.",
+      "enum": [
+        "확정(정적)",
+        "유력",
+        "가능",
+        "낮음"
+      ],
+      "title": "Likelihood",
+      "type": "string"
+    },
+    "Origin": {
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "minLength": 1,
+          "title": "Run Id",
+          "type": "string"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
+        "stage": {
+          "minLength": 1,
+          "title": "Stage",
+          "type": "string"
+        },
+        "work_unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Work Unit Id"
+        }
+      },
+      "required": [
+        "stage",
+        "run_id"
+      ],
+      "title": "Origin",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "ESC-02: 부실 코드 하나의 단독 평가.",
+  "properties": {
+    "chainable": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Chainable"
+    },
+    "finding_id": {
+      "pattern": "^F-\\d{6}$",
+      "title": "Finding Id",
+      "type": "string"
+    },
+    "impact": {
+      "$ref": "#/$defs/Graded_Impact_"
+    },
+    "likelihood": {
+      "$ref": "#/$defs/Graded_Likelihood_"
+    },
+    "origin": {
+      "$ref": "#/$defs/Origin"
+    },
+    "triage": {
+      "default": false,
+      "title": "Triage",
+      "type": "boolean"
+    },
+    "triage_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Triage Reason"
+    }
+  },
+  "required": [
+    "finding_id",
+    "likelihood",
+    "impact",
+    "origin"
+  ],
+  "title": "Assessment",
+  "type": "object"
+}

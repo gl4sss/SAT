@@ -1,0 +1,87 @@
+# 알려진 서드파티 라이브러리의 Java 패키지 접두사 (SCP-13).
+# 한 줄에 `접두사 <탭 또는 공백> 설명`. 접두사는 점으로 끝난다.
+# 사용자가 항목을 추가하거나 고칠 수 있다. 여기에 없는 패키지는 자체 코드로 본다 (SCP-02).
+
+android.support.        Android Support Library
+androidx.               AndroidX
+com.google.android.gms. Google Play Services
+com.google.android.material. Material Components
+com.google.android.play. Google Play Core
+com.google.android.libraries. Google 라이브러리
+com.google.android.datatransport. Google DataTransport
+com.google.android.exoplayer2. ExoPlayer
+com.google.android.finsky. Google Play
+com.google.android.vending. Google Play
+com.google.ads.         Google Ads
+com.google.android.ads. Google Ads
+com.google.mlkit.       ML Kit
+twitter4j.              Twitter4J
+io.methinks.            methinks SDK
+com.google.firebase.    Firebase
+com.google.gson.        Gson
+com.google.protobuf.    Protocol Buffers
+com.google.common.      Guava
+com.google.crypto.tink. Tink
+com.google.zxing.       ZXing
+com.android.billingclient. Google Play Billing
+com.android.installreferrer. Install Referrer
+com.android.volley.     Volley
+kotlin.                 Kotlin 표준 라이브러리
+kotlinx.                kotlinx
+okhttp3.                OkHttp
+okio.                   Okio
+retrofit2.              Retrofit
+com.squareup.           Square 라이브러리
+com.facebook.           Facebook SDK
+com.adjust.sdk.         Adjust SDK
+com.appsflyer.          AppsFlyer SDK
+com.unity3d.            Unity
+com.unity.              Unity
+bitter.jnibridge.       Unity JNI 브리지
+org.fmod.               FMOD
+org.webrtc.             WebRTC
+net.zetetic.            SQLCipher
+net.sqlcipher.          SQLCipher
+io.reactivex.           RxJava
+io.grpc.                gRPC
+io.sentry.              Sentry
+org.apache.             Apache 라이브러리
+org.json.               org.json
+org.jetbrains.          JetBrains 어노테이션
+org.intellij.           IntelliJ 어노테이션
+org.chromium.           Chromium
+org.bouncycastle.       Bouncy Castle
+org.slf4j.              SLF4J
+com.airbnb.lottie.      Lottie
+com.bumptech.glide.     Glide
+com.fasterxml.jackson.  Jackson
+javax.                  Java 확장 API
+dagger.                 Dagger
+com.linecorp.           LINE SDK
+com.kakao.              Kakao SDK
+com.navercorp.          Naver SDK
+com.nhn.android.        Naver SDK
+com.twitter.sdk.        Twitter SDK
+com.applovin.           AppLovin SDK
+com.ironsource.         ironSource SDK
+com.vungle.             Vungle SDK
+com.chartboost.         Chartboost SDK
+com.mbridge.            Mintegral SDK
+com.bytedance.          Pangle SDK
+com.tapjoy.             Tapjoy SDK
+com.onesignal.          OneSignal SDK
+com.braze.              Braze SDK
+com.amplitude.          Amplitude SDK
+com.mixpanel.           Mixpanel SDK
+com.singular.sdk.       Singular SDK
+io.branch.              Branch SDK
+j$.                     Java 표준 라이브러리 대체 (desugar)
+android.                Android 플랫폼의 대체 클래스
+io.ktor.                Ktor
+com.journeyapps.        ZXing Android Embedded
+com.Exceed7.            Exceed7 Unity 플러그인
+com.google.androidgamesdk.  Android Game SDK
+_COROUTINE.             kotlinx.coroutines의 디버그 보조 클래스
+com.google.errorprone.  Error Prone 어노테이션
+org.jspecify.           JSpecify 어노테이션
+org.checkerframework.   Checker Framework 어노테이션

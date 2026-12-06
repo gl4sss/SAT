@@ -1,0 +1,233 @@
+{
+  "$defs": {
+    "CodeKind": {
+      "enum": [
+        "Java 수준 소스",
+        "저수준 표현",
+        "네이티브 의사코드",
+        "관리 코드",
+        "스크립트",
+        "설정 파일"
+      ],
+      "title": "CodeKind",
+      "type": "string"
+    },
+    "ExclusionReason": {
+      "description": "COV-06: 분모에서 제외되는 범주는 이것뿐이다.",
+      "enum": [
+        "서드파티",
+        "보일러플레이트 생성 코드",
+        "ABI 중복",
+        "미확보",
+        "검토 불가(면제 승인됨)",
+        "검토하지 않기로 한 코드 종류"
+      ],
+      "title": "ExclusionReason",
+      "type": "string"
+    },
+    "NativeLocation": {
+      "additionalProperties": false,
+      "description": "EVD-03.",
+      "properties": {
+        "file_offset": {
+          "minimum": 0,
+          "title": "File Offset",
+          "type": "integer"
+        },
+        "library": {
+          "minLength": 1,
+          "title": "Library",
+          "type": "string"
+        },
+        "virtual_address": {
+          "minimum": 0,
+          "title": "Virtual Address",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "library",
+        "virtual_address",
+        "file_offset"
+      ],
+      "title": "NativeLocation",
+      "type": "object"
+    },
+    "ReviewState": {
+      "enum": [
+        "미검토",
+        "검토 완료"
+      ],
+      "title": "ReviewState",
+      "type": "string"
+    },
+    "Scope": {
+      "description": "EXT-03의 분류 상태.",
+      "enum": [
+        "검토 대상",
+        "제외",
+        "미확보",
+        "검토 불가"
+      ],
+      "title": "Scope",
+      "type": "string"
+    },
+    "UnitKind": {
+      "description": "COV-01.",
+      "enum": [
+        "메서드",
+        "필드·초기화 블록",
+        "네이티브 함수",
+        "스크립트 함수·블록",
+        "설정 파일"
+      ],
+      "title": "UnitKind",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "EXT-12.",
+  "properties": {
+    "boundary": {
+      "default": false,
+      "title": "Boundary",
+      "type": "boolean"
+    },
+    "bundle_path": {
+      "title": "Bundle Path",
+      "type": "string"
+    },
+    "byte_offset": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Byte Offset"
+    },
+    "calls": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Calls"
+    },
+    "code_kind": {
+      "$ref": "#/$defs/CodeKind"
+    },
+    "container_path": {
+      "minLength": 1,
+      "title": "Container Path",
+      "type": "string"
+    },
+    "exclusion_reason": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExclusionReason"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "id": {
+      "pattern": "^U-\\d{6,}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "#/$defs/UnitKind"
+    },
+    "layer": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Layer"
+    },
+    "line_count": {
+      "minimum": 1,
+      "title": "Line Count",
+      "type": "integer"
+    },
+    "line_end": {
+      "minimum": 1,
+      "title": "Line End",
+      "type": "integer"
+    },
+    "line_start": {
+      "minimum": 1,
+      "title": "Line Start",
+      "type": "integer"
+    },
+    "native": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NativeLocation"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "review_state": {
+      "$ref": "#/$defs/ReviewState",
+      "default": "미검토"
+    },
+    "scope": {
+      "$ref": "#/$defs/Scope",
+      "default": "검토 대상"
+    },
+    "scope_evidence": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Scope Evidence"
+    },
+    "symbol": {
+      "minLength": 1,
+      "title": "Symbol",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "kind",
+    "code_kind",
+    "bundle_path",
+    "line_start",
+    "line_end",
+    "symbol",
+    "container_path",
+    "line_count"
+  ],
+  "title": "ReviewUnit",
+  "type": "object"
+}

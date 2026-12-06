@@ -1,0 +1,629 @@
+{
+  "$defs": {
+    "AttackerModel": {
+      "description": "ESC-06.",
+      "enum": [
+        "같은 기기의 악성 앱",
+        "원격 서버·콘텐츠 제공자",
+        "네트워크 중간자",
+        "물리 접근",
+        "악성 링크·파일을 여는 사용자"
+      ],
+      "title": "AttackerModel",
+      "type": "string"
+    },
+    "CandidateVerdict": {
+      "additionalProperties": false,
+      "description": "ESC-03: 연결 후보 하나의 가설과 판정.",
+      "properties": {
+        "from_id": {
+          "pattern": "^F-\\d{6}$",
+          "title": "From Id",
+          "type": "string"
+        },
+        "holds": {
+          "title": "Holds",
+          "type": "boolean"
+        },
+        "hypothesis": {
+          "minLength": 1,
+          "title": "Hypothesis",
+          "type": "string"
+        },
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "to_id": {
+          "pattern": "^F-\\d{6}$",
+          "title": "To Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from_id",
+        "to_id",
+        "hypothesis",
+        "holds",
+        "reason"
+      ],
+      "title": "CandidateVerdict",
+      "type": "object"
+    },
+    "ChainDraft": {
+      "additionalProperties": false,
+      "properties": {
+        "assumptions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Assumptions",
+          "type": "array"
+        },
+        "attacker_model": {
+          "items": {
+            "$ref": "#/$defs/AttackerModel"
+          },
+          "minItems": 1,
+          "title": "Attacker Model",
+          "type": "array"
+        },
+        "dynamic_checks": {
+          "items": {
+            "$ref": "#/$defs/DynamicCheck"
+          },
+          "title": "Dynamic Checks",
+          "type": "array"
+        },
+        "entry_surfaces": {
+          "items": {
+            "$ref": "#/$defs/EntrySurface"
+          },
+          "title": "Entry Surfaces",
+          "type": "array"
+        },
+        "escalation_attempts": {
+          "items": {
+            "$ref": "#/$defs/EscalationAttempt"
+          },
+          "title": "Escalation Attempts",
+          "type": "array"
+        },
+        "hypothesis": {
+          "minLength": 1,
+          "title": "Hypothesis",
+          "type": "string"
+        },
+        "impact": {
+          "$ref": "#/$defs/Graded_Impact_"
+        },
+        "likelihood": {
+          "$ref": "#/$defs/Graded_Likelihood_"
+        },
+        "links": {
+          "items": {
+            "$ref": "#/$defs/ChainLinkDraft"
+          },
+          "minItems": 1,
+          "title": "Links",
+          "type": "array"
+        },
+        "replaces": {
+          "anyOf": [
+            {
+              "pattern": "^C-\\d{6}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Replaces"
+        },
+        "repro_draft": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Repro Draft"
+        }
+      },
+      "required": [
+        "replaces",
+        "hypothesis",
+        "attacker_model",
+        "entry_surfaces",
+        "links",
+        "likelihood",
+        "impact",
+        "escalation_attempts",
+        "dynamic_checks",
+        "assumptions",
+        "repro_draft"
+      ],
+      "title": "ChainDraft",
+      "type": "object"
+    },
+    "ChainLinkDraft": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finding_id": {
+          "pattern": "^(F-\\d{6}|N\\d+)$",
+          "title": "Finding Id",
+          "type": "string"
+        },
+        "gains": {
+          "minLength": 1,
+          "title": "Gains",
+          "type": "string"
+        },
+        "satisfies": {
+          "minLength": 1,
+          "title": "Satisfies",
+          "type": "string"
+        },
+        "verified": {
+          "title": "Verified",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "finding_id",
+        "satisfies",
+        "gains",
+        "verified",
+        "evidence"
+      ],
+      "title": "ChainLinkDraft",
+      "type": "object"
+    },
+    "DynamicCheck": {
+      "additionalProperties": false,
+      "description": "ESC-11.",
+      "properties": {
+        "how": {
+          "minLength": 1,
+          "title": "How",
+          "type": "string"
+        },
+        "what": {
+          "minLength": 1,
+          "title": "What",
+          "type": "string"
+        }
+      },
+      "required": [
+        "what",
+        "how"
+      ],
+      "title": "DynamicCheck",
+      "type": "object"
+    },
+    "EntrySurface": {
+      "description": "체인의 출발점이 되는 값이 앱에 들어오는 외부 경로.",
+      "enum": [
+        "deep-link",
+        "web-content",
+        "file-import",
+        "push",
+        "server-response",
+        "network"
+      ],
+      "title": "EntrySurface",
+      "type": "string"
+    },
+    "EscalateFindingDraft": {
+      "additionalProperties": false,
+      "description": "경로를 따라가다 새로 찾은 발견. 같은 응답 안에서 `ref`로 가리킨다.\n\n워커는 위치를 경로와 줄 범위로 적고, 오케스트레이터가 그 줄을 담은 검토 단위를 찾는다.",
+      "properties": {
+        "bundle_path": {
+          "title": "Bundle Path",
+          "type": "string"
+        },
+        "capability": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PrimitiveSide"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "category": {
+          "minLength": 1,
+          "title": "Category",
+          "type": "string"
+        },
+        "constraints": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Constraints"
+        },
+        "kind": {
+          "$ref": "#/$defs/FindingKind"
+        },
+        "line_end": {
+          "minimum": 1,
+          "title": "Line End",
+          "type": "integer"
+        },
+        "line_start": {
+          "minimum": 1,
+          "title": "Line Start",
+          "type": "integer"
+        },
+        "precondition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PrimitiveSide"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rationale": {
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        },
+        "ref": {
+          "pattern": "^N\\d+$",
+          "title": "Ref",
+          "type": "string"
+        },
+        "snippet": {
+          "minLength": 1,
+          "title": "Snippet",
+          "type": "string"
+        },
+        "trust_assumption": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Trust Assumption"
+        },
+        "unverified": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unverified",
+          "type": "array"
+        },
+        "verified": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Verified",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ref",
+        "kind",
+        "category",
+        "bundle_path",
+        "line_start",
+        "line_end",
+        "snippet",
+        "rationale",
+        "precondition",
+        "capability",
+        "constraints",
+        "trust_assumption",
+        "verified",
+        "unverified"
+      ],
+      "title": "EscalateFindingDraft",
+      "type": "object"
+    },
+    "EscalationAttempt": {
+      "additionalProperties": false,
+      "description": "ESC-08.",
+      "properties": {
+        "direction": {
+          "minLength": 1,
+          "title": "Direction",
+          "type": "string"
+        },
+        "failure_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Failure Reason"
+        },
+        "result": {
+          "minLength": 1,
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "direction",
+        "result",
+        "failure_reason"
+      ],
+      "title": "EscalationAttempt",
+      "type": "object"
+    },
+    "FindingKind": {
+      "enum": [
+        "부실 코드",
+        "진입점",
+        "영향 지점",
+        "알려진 취약점"
+      ],
+      "title": "FindingKind",
+      "type": "string"
+    },
+    "Graded_Impact_": {
+      "additionalProperties": false,
+      "properties": {
+        "grade": {
+          "$ref": "#/$defs/Impact"
+        },
+        "rationale": {
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        }
+      },
+      "required": [
+        "grade",
+        "rationale"
+      ],
+      "title": "Graded[Impact]",
+      "type": "object"
+    },
+    "Graded_Likelihood_": {
+      "additionalProperties": false,
+      "properties": {
+        "grade": {
+          "$ref": "#/$defs/Likelihood"
+        },
+        "rationale": {
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        }
+      },
+      "required": [
+        "grade",
+        "rationale"
+      ],
+      "title": "Graded[Likelihood]",
+      "type": "object"
+    },
+    "Impact": {
+      "description": "요구 명세서 6.2절.",
+      "enum": [
+        "치명",
+        "높음",
+        "중간",
+        "낮음"
+      ],
+      "title": "Impact",
+      "type": "string"
+    },
+    "Likelihood": {
+      "description": "요구 명세서 6.1절.",
+      "enum": [
+        "확정(정적)",
+        "유력",
+        "가능",
+        "낮음"
+      ],
+      "title": "Likelihood",
+      "type": "string"
+    },
+    "MissingLinkDraft": {
+      "additionalProperties": false,
+      "description": "ESC-07. 다음에 찾아볼 곳은 위치로 적고, 오케스트레이터가 검토 단위 ID로 바꾼다.",
+      "properties": {
+        "capability": {
+          "minLength": 1,
+          "title": "Capability",
+          "type": "string"
+        },
+        "chain_index": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Chain Index"
+        },
+        "next_locations": {
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "title": "Next Locations",
+          "type": "array"
+        },
+        "precondition": {
+          "minLength": 1,
+          "title": "Precondition",
+          "type": "string"
+        },
+        "searched": {
+          "minLength": 1,
+          "title": "Searched",
+          "type": "string"
+        }
+      },
+      "required": [
+        "chain_index",
+        "precondition",
+        "capability",
+        "searched",
+        "next_locations"
+      ],
+      "title": "MissingLinkDraft",
+      "type": "object"
+    },
+    "PrimitiveSide": {
+      "additionalProperties": false,
+      "description": "REV-16, REV-21: 전제 또는 능력. 표준 태그와 설명으로 적는다.",
+      "properties": {
+        "tag": {
+          "minLength": 1,
+          "title": "Tag",
+          "type": "string"
+        },
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag",
+        "text"
+      ],
+      "title": "PrimitiveSide",
+      "type": "object"
+    },
+    "SoloAssessment": {
+      "additionalProperties": false,
+      "description": "ESC-02.",
+      "properties": {
+        "finding_id": {
+          "pattern": "^(F-\\d{6}|N\\d+)$",
+          "title": "Finding Id",
+          "type": "string"
+        },
+        "impact": {
+          "$ref": "#/$defs/Graded_Impact_"
+        },
+        "likelihood": {
+          "$ref": "#/$defs/Graded_Likelihood_"
+        }
+      },
+      "required": [
+        "finding_id",
+        "likelihood",
+        "impact"
+      ],
+      "title": "SoloAssessment",
+      "type": "object"
+    },
+    "SourceRef": {
+      "additionalProperties": false,
+      "description": "증적 묶음 안의 한 구간. 열람한 위치(ESC-19)와 고리의 근거(ESC-16)에 쓴다.",
+      "properties": {
+        "bundle_path": {
+          "title": "Bundle Path",
+          "type": "string"
+        },
+        "line_end": {
+          "minimum": 1,
+          "title": "Line End",
+          "type": "integer"
+        },
+        "line_start": {
+          "minimum": 1,
+          "title": "Line Start",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bundle_path",
+        "line_start",
+        "line_end"
+      ],
+      "title": "SourceRef",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "candidate_verdicts": {
+      "items": {
+        "$ref": "#/$defs/CandidateVerdict"
+      },
+      "title": "Candidate Verdicts",
+      "type": "array"
+    },
+    "chains": {
+      "items": {
+        "$ref": "#/$defs/ChainDraft"
+      },
+      "title": "Chains",
+      "type": "array"
+    },
+    "missing_links": {
+      "items": {
+        "$ref": "#/$defs/MissingLinkDraft"
+      },
+      "title": "Missing Links",
+      "type": "array"
+    },
+    "new_findings": {
+      "items": {
+        "$ref": "#/$defs/EscalateFindingDraft"
+      },
+      "title": "New Findings",
+      "type": "array"
+    },
+    "opened": {
+      "items": {
+        "$ref": "#/$defs/SourceRef"
+      },
+      "title": "Opened",
+      "type": "array"
+    },
+    "solo_assessments": {
+      "items": {
+        "$ref": "#/$defs/SoloAssessment"
+      },
+      "title": "Solo Assessments",
+      "type": "array"
+    }
+  },
+  "required": [
+    "chains",
+    "solo_assessments",
+    "candidate_verdicts",
+    "missing_links",
+    "new_findings",
+    "opened"
+  ],
+  "title": "EscalateOutput",
+  "type": "object"
+}

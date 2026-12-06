@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% from "_parts.html" import excerpt, status_tag %}
+{% block title %}{{ name }} · {{ d.finding.id }}{% endblock %}
+{% block main %}
+<p><a href="{{ url_for('findings', name=name) }}">← 발견 목록</a></p>
+{% if error %}<p class="notice error">{{ error }}</p>{% endif %}
+<h1>{{ d.finding.id }} <span class="sub">{{ d.finding.kind }} · {{ d.finding.category }}</span> {{ status_tag(d.finding.status.value) }}</h1>
+
+{% if d.finding.status_reason %}
+<p class="notice">{{ d.finding.status }} ({{ d.finding.status_at }}): {{ d.finding.status_reason }}</p>
+{% endif %}
+
+<div class="columns wide-left">
+  <section>
+    <h2>원문</h2>
+    {% if d.location %}
+    {{ excerpt(d.excerpt, d.location.bundle_path) }}
+    <dl class="facts">
+      <dt>줄</dt><dd>{{ d.location.line_start }}–{{ d.location.line_end }}</dd>
+      <dt>식별자</dt><dd><code>{{ d.location.symbol }}</code></dd>
+      <dt>대상 안의 경로</dt><dd><code>{{ d.location.container_path }}</code></dd>
+      <dt>스니펫 해시</dt><dd><code>{{ d.location.snippet_sha256 }}</code></dd>
+      {% if d.location.native %}
+      <dt>네이티브</dt>
+      <dd><code>{{ d.location.native.library }}</code> · 주소 {{ '0x%x' | format(d.location.native.virtual_address) }} · 오프셋 {{ '0x%x' | format(d.location.native.file_offset) }}</dd>
+      {% endif %}
+    </dl>
+    {% else %}
+    <dl class="facts">
+      <dt>라이브러리</dt><dd>{{ d.finding.known_vuln.library }} {{ d.finding.known_vuln.version }}</dd>
+      <dt>취약점</dt><dd>{{ d.finding.known_vuln.vuln_id }}</dd>
+      <dt>버전 식별 근거</dt><dd>{{ d.finding.known_vuln.version_evidence }}</dd>
+    </dl>
+    {% endif %}
+  </section>
+
+  <section>
+    <h2>판단</h2>
+    <p class="pre">{{ d.rationale }}</p>
+    <dl class="facts">
+      {% if d.finding.precondition %}<dt>전제</dt><dd><span class="tag tag-plain">{{ d.finding.precondition.tag }}</span> {{ d.finding.precondition.text }}</dd>{% endif %}
+      {% if d.finding.capability %}<dt>능력</dt><dd><span class="tag tag-plain">{{ d.finding.capability.tag }}</span> {{ d.finding.capability.text }}</dd>{% endif %}
+      {% if d.finding.constraints %}<dt>제약</dt><dd>{{ d.finding.constraints }}</dd>{% endif %}
+      {% if d.finding.trust_assumption %}<dt>신뢰 가정</dt><dd>{{ d.finding.trust_assumption }}</dd>{% endif %}
+      <dt>확인한 것</dt><dd>{% for v in d.finding.verified %}{{ v }}<br>{% else %}-{% endfor %}</dd>
+      <dt>확인하지 못한 것</dt><dd>{% for v in d.finding.unverified %}{{ v }}<br>{% else %}-{% endfor %}</dd>
+      {% if d.assessment %}
+      <dt>단독 평가</dt>
+      <dd>
+        발생 가능성 <b>{{ d.assessment.likelihood.grade }}</b>: {{ d.assessment.likelihood.rationale }}<br>
+        영향 <b>{{ d.assessment.impact.grade }}</b>: {{ d.assessment.impact.rationale }}
+      </dd>
+      {% endif %}
+      <dt>체인</dt>
+      <dd>{% for c in d.chains %}<a href="{{ url_for('chain', name=name, chain_id=c) }}">{{ c }}</a> {% else %}이 발견을 고리로 쓴 체인이 없다{% endfor %}</dd>
+      <dt>출처</dt>
+      <dd>{{ d.finding.origin.stage }} · 실행 {{ d.finding.origin.run_id }}{% if d.finding.origin.work_unit_id %} · 작업 {{ d.finding.origin.work_unit_id }}{% endif %}{% if d.finding.origin.session_id %} · 세션 <code>{{ d.finding.origin.session_id }}</code>{% endif %}</dd>
+    </dl>
+
+    {% if d.reviews %}
+    <h2>이 코드의 검토 기록</h2>
+    <ul class="plain">
+      {% for r in d.reviews %}
+      <li><b>{{ r.verdict }}</b> {{ r.summary }} <span class="muted small">({{ r.work_unit_id }}, {{ r.finished_at }})</span></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+
+    <h2>오탐 표시</h2>
+    {% if d.can_reject %}
+    <form method="post" action="{{ url_for('reject', name=name, finding_id=d.finding.id) }}" class="answer">
+      <input type="hidden" name="token" value="{{ token }}">
+      <label class="field">오탐으로 보는 사유
+        <input type="text" name="reason" required maxlength="500">
+      </label>
+      <button type="submit">오탐으로 표시</button>
+      <p class="muted small">표시하면 이 발견은 조합에서 빠지고, 이 발견을 쓴 체인만 다시 평가한다.</p>
+    </form>
+    {% elif d.rejected %}
+    <form method="post" action="{{ url_for('restore', name=name, finding_id=d.finding.id) }}" class="answer">
+      <input type="hidden" name="token" value="{{ token }}">
+      <label class="field">되돌리는 사유 (선택)
+        <input type="text" name="reason" maxlength="500">
+      </label>
+      <button type="submit">표시 되돌리기</button>
+    </form>
+    {% else %}
+    <p class="muted">인용 검증에서 기각된 발견이라 표시할 수 없다.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

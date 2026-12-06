@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ name }} · 보고서{% endblock %}
+{% block main %}
+{% if files %}
+<nav class="files" aria-label="보고서 파일">
+  {% for file in files %}
+  <a href="{{ url_for('reports', name=name, file=file) }}" {% if file == chosen %}aria-current="page"{% endif %}>{{ file }}</a>
+  {% endfor %}
+</nav>
+{% if text is not none %}
+<pre class="pre boxed report">{{ text }}</pre>
+{% else %}
+<p class="muted">읽을 보고서를 고른다. 파일은 프로젝트의 <code>evidence/reports/</code>에 있다.</p>
+{% endif %}
+{% else %}
+<p class="muted">보고서가 아직 없다. 보고서 작성 단계에서 만들어진다.</p>
+{% endif %}
+{% endblock %}

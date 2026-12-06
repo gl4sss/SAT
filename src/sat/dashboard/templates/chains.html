@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% from "_parts.html" import status_tag %}
+{% block title %}{{ name }} · 체인{% endblock %}
+{% block main %}
+<form method="get" class="filters">
+  <label>상태
+    <select name="status">
+      <option value="">전체</option>
+      {% for status in c.statuses %}<option {% if chosen == status %}selected{% endif %}>{{ status }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>정렬
+    <select name="sort">
+      {% for key, label in c.sorts.items() %}<option value="{{ key }}" {% if c.sort == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+  <fieldset class="checks">
+    <legend>공격자 전제 <span class="sub">고른 전제만으로 되는 체인</span></legend>
+    {% for model in c.attackers %}
+    <label><input type="checkbox" name="attacker" value="{{ model }}" {% if model in c.allowed %}checked{% endif %}> {{ model }}</label>
+    {% endfor %}
+  </fieldset>
+  <button type="submit">찾기</button>
+</form>
+
+<h2>체인 <span class="sub">{{ c.chains | length }}건</span></h2>
+{% if c.chains %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>ID</th><th>상태</th><th>발생 가능성</th><th>영향</th><th>가설</th><th>공격자 전제</th><th class="right">고리</th></tr></thead>
+  <tbody>
+    {% for chain in c.chains %}
+    <tr>
+      <td><a href="{{ url_for('chain', name=name, chain_id=chain.id) }}">{{ chain.id }}</a></td>
+      <td>{{ status_tag(chain.status.value) }}</td>
+      <td>{{ chain.likelihood.grade }}</td>
+      <td><b>{{ chain.impact.grade }}</b></td>
+      <td class="clip">{{ chain.hypothesis }}</td>
+      <td>{{ chain.attacker_model | join(', ') }}</td>
+      <td class="right">{{ chain.links | length }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="muted">체인이 없다.</p>
+{% endif %}
+
+<h2>빠진 고리 <span class="sub">{{ c.missing | length }}건</span></h2>
+{% if c.missing %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>체인</th><th>필요한 전제</th><th>필요한 능력</th><th>찾아본 범위</th><th>다음에 찾아볼 단위</th></tr></thead>
+  <tbody>
+    {% for m in c.missing %}
+    <tr>
+      <td><a href="{{ url_for('chain', name=name, chain_id=m.chain_id) }}">{{ m.chain_id }}</a></td>
+      <td>{{ m.link.precondition }}</td>
+      <td>{{ m.link.capability }}</td>
+      <td class="clip">{{ m.link.searched }}</td>
+      <td>{{ m.link.next_unit_ids | join(', ') or '-' }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="muted">빠진 고리가 없다.</p>
+{% endif %}
+{% endblock %}

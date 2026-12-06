@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}{{ name }} · 개요{% endblock %}
+{% block main %}
+<div class="columns">
+  <section>
+    <h2>다음에 할 일</h2>
+    {% if resume.next_steps %}
+    <ol class="steps">
+      {% for step in resume.next_steps %}<li>{{ step | ticks }}</li>{% endfor %}
+    </ol>
+    {% else %}
+    <p class="muted">지금 할 일이 없다.</p>
+    {% endif %}
+
+    <h2>진행 상태</h2>
+    <dl class="facts">
+      <dt>현재 단계</dt><dd>{{ resume.stage.value }} {{ resume.stage_name }}</dd>
+      <dt>마지막 작업</dt>
+      <dd>{{ resume.last_event_at or '-' }}{% if resume.last_event %} · {{ resume.last_event }}{% endif %}</dd>
+      {% if resume.last_stop_at %}
+      <dt>마지막 중단</dt><dd>{{ resume.last_stop_at }} · {{ resume.last_stop_reason }}</dd>
+      {% endif %}
+      <dt>남은 검토 단위</dt><dd>{{ resume.coverage.remaining_units | num }}개</dd>
+      <dt>이 단계의 작업 단위</dt>
+      <dd>
+        {% if resume.work_units %}
+        {% for state, label in [('done', '완료'), ('pending', '대기'), ('running', '진행 중'), ('blocked', '막힘'), ('failed', '실패'), ('retired', '닫음')] %}
+        {% if resume.work_units.get(state) %}{{ label }} {{ resume.work_units[state] | num }} {% endif %}
+        {% endfor %}
+        {% else %}없음{% endif %}
+      </dd>
+      <dt>대기 중인 요청</dt>
+      <dd>
+        {% if resume.pending_requests %}
+        <a href="{{ url_for('requests_view', name=name) }}">{{ resume.pending_requests | length }}건</a>
+        {% else %}없음{% endif %}
+      </dd>
+    </dl>
+  </section>
+
+  <section>
+    <h2>단계와 게이트</h2>
+    <ol class="gates">
+      {% for gate in gates %}
+      <li class="{% if gate.open %}open{% else %}closed{% endif %}{% if gate.current %} current{% endif %}">
+        <div class="gate-head">
+          <b>{{ gate.name }}</b>
+          <span>{{ gate.from }} → {{ gate.to }}</span>
+          <span class="tag {% if gate.open %}tag-ok{% else %}tag-off{% endif %}">{% if gate.open %}충족{% else %}미충족{% endif %}</span>
+        </div>
+        {% if gate.reasons %}
+        <ul>{% for reason in gate.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+</div>
+{% endblock %}

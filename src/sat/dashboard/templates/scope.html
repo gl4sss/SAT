@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% from "_parts.html" import pager %}
+{% block title %}{{ name }} · 검토 범위{% endblock %}
+{% block main %}
+<div class="columns">
+  <section>
+    <h2>분모에서 제외된 항목</h2>
+    {% if counts.exclusions or counts.unreviewable %}
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>범주</th><th class="right">단위 수</th></tr></thead>
+      <tbody>
+        {% for label, count in counts.exclusions.items() %}
+        <tr><td><a href="{{ url_for('scope', name=name, label=label) }}#list">{{ label }}</a></td><td class="right">{{ count | num }}</td></tr>
+        {% endfor %}
+        {% if counts.unreviewable %}
+        <tr><td><a href="{{ url_for('scope', name=name, label='검토 불가') }}#list">검토 불가 (면제 전이라 분모에 남아 있음)</a></td><td class="right">{{ counts.unreviewable | num }}</td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+    <p class="muted">제외된 항목이 없다.</p>
+    {% endif %}
+    {% if counts.unclassified_files %}
+    <p class="notice">분류되지 않은 파일이 {{ counts.unclassified_files | num }}개 있다.</p>
+    {% endif %}
+  </section>
+
+  <section>
+    <h2>검토 단위</h2>
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>분류</th><th>코드 종류</th><th class="right">단위 수</th><th class="right">줄 수</th></tr></thead>
+      <tbody>
+        {% for row in counts.by_kind %}
+        <tr><td>{{ row.scope }}</td><td>{{ row.code_kind }}</td><td class="right">{{ row.n | num }}</td><td class="right">{{ row.lines | num }}</td></tr>
+        {% else %}
+        <tr><td colspan="4" class="muted">검토 단위가 없다.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
+</div>
+
+{% if listing %}
+<h2 id="list">{{ listing.label }} <span class="sub">{{ listing.total | num }}개</span></h2>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>단위</th><th>코드 종류</th><th>식별자</th><th>경로</th><th>근거</th><th class="right">줄 수</th></tr></thead>
+  <tbody>
+    {% for unit in listing['items'] %}
+    <tr>
+      <td>{{ unit.unit_id }}</td><td>{{ unit.code_kind }}</td>
+      <td class="clip"><code>{{ unit.symbol }}</code></td>
+      <td class="clip"><code>{{ unit.bundle_path }}</code></td>
+      <td class="clip">{{ (unit.evidence or '-') | ticks }}</td>
+      <td class="right">{{ unit.line_count | num }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{{ pager(listing, 'scope', dict(name=name, label=listing.label)) }}
+{% endif %}
+{% endblock %}

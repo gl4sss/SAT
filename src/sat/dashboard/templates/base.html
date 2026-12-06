@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}SAT{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<script src="{{ url_for('static', filename='live.js') }}" defer></script>
+</head>
+<body data-refresh-ms="{{ refresh_ms }}">
+<header class="bar">
+  <a class="brand" href="{{ url_for('index') }}">SAT</a>
+  {% if name %}
+  <span class="crumb">{{ name }}</span>
+  <span class="stage" data-live="stage">{{ top.stage }} {{ top.stage_name }}</span>
+  {% endif %}
+  <span id="live" class="live" role="status" aria-live="off">실시간</span>
+</header>
+
+{% if top %}
+{# DSH-01: 커버리지, 부실 코드 수, 취약점 발생 가능성은 모든 화면의 위쪽에 둔다. #}
+<section class="metrics" aria-label="핵심 지표" data-live="metrics">
+  <div class="metric">
+    <div class="metric-name">커버리지</div>
+    <div class="metric-value">{{ '%.1f' | format(top.coverage_percent) }}<span class="unit">%</span></div>
+    <progress value="{{ '%.1f' | format(top.coverage_percent) }}" max="100" aria-label="커버리지"></progress>
+    <div class="metric-note">완료 {{ top.done_units | num }} / 전체 {{ top.total_units | num }} 단위</div>
+  </div>
+  <div class="metric">
+    <div class="metric-name">부실 코드</div>
+    <div class="metric-value">{{ top.sloppy | num }}<span class="unit">건</span></div>
+    <div class="metric-note">
+      그룹 {{ top.groups | num }}개 · 체인에 든 것 {{ top.sloppy_in_chains | num }}건 ·
+      알려진 취약점 {{ top.known_vulns | num }}건
+    </div>
+  </div>
+  <div class="metric">
+    <div class="metric-name">취약점 발생 가능성</div>
+    {% if top.likelihood is none %}
+    <div class="metric-value muted">{{ top.not_assessed }}</div>
+    <div class="metric-note">취약점 키우기 단계부터 등급이 매겨진다</div>
+    {% else %}
+    <div class="grades">
+      {% for grade, count in top.likelihood %}
+      <span class="grade grade-{{ loop.index }}"><b>{{ count | num }}</b> {{ grade }}</span>
+      {% endfor %}
+    </div>
+    <div class="metric-note">성립한 체인의 등급별 건수</div>
+    {% endif %}
+  </div>
+</section>
+
+<nav class="tabs" aria-label="화면" data-live="tabs">
+  <a href="{{ url_for('overview', name=name) }}" {% if section == 'overview' %}aria-current="page"{% endif %}>개요</a>
+  <a href="{{ url_for('requests_view', name=name) }}" {% if section == 'requests' %}aria-current="page"{% endif %}>
+    사용자 요청{% if top.pending_requests %} <span class="count{% if top.blocking_requests %} alert{% endif %}">{{ top.pending_requests }}</span>{% endif %}
+  </a>
+  <a href="{{ url_for('findings', name=name) }}" {% if section == 'findings' %}aria-current="page"{% endif %}>발견</a>
+  <a href="{{ url_for('chains', name=name) }}" {% if section == 'chains' %}aria-current="page"{% endif %}>체인</a>
+  <a href="{{ url_for('scope', name=name) }}" {% if section == 'scope' %}aria-current="page"{% endif %}>검토 범위</a>
+  <a href="{{ url_for('quality', name=name) }}" {% if section == 'quality' %}aria-current="page"{% endif %}>품질과 사용량</a>
+  <a href="{{ url_for('reports', name=name) }}" {% if section == 'reports' %}aria-current="page"{% endif %}>보고서</a>
+</nav>
+{% endif %}
+
+<main data-live="main">
+{% block main %}{% endblock %}
+</main>
+</body>
+</html>

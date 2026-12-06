@@ -1,0 +1,47 @@
+# 알려진 서드파티 네이티브 라이브러리의 파일 이름 (SCP-13).
+# 한 줄에 `이름 패턴 <탭 또는 공백> 설명`. 패턴에는 * 를 쓸 수 있다.
+# 사용자가 항목을 추가하거나 고칠 수 있다. 여기에 없는 라이브러리는 자체 코드로 본다 (SCP-02).
+
+libunity.so                     Unity 엔진
+libmain.so                      Unity 런처
+libFirebaseCpp*.so              Firebase C++ SDK
+libcrashlytics*.so              Firebase Crashlytics
+libsqlcipher.so                 SQLCipher
+libsqlite*.so                   SQLite
+libjingle_peerconnection_so.so  WebRTC
+libVorbisPlugin.so              Vorbis 오디오 코덱
+libdatastore_shared_counter.so  AndroidX DataStore
+libc++_shared.so                LLVM C++ 표준 라이브러리
+libreactnativejni.so            React Native
+libhermes*.so                   Hermes 엔진
+libjsc.so                       JavaScriptCore
+libfbjni.so                     Facebook JNI
+libflutter.so                   Flutter 엔진
+libmonodroid.so                 Xamarin 런타임
+libmonosgen-2.0.so              Mono 런타임
+libxamarin-app.so               Xamarin
+libssl*.so                      OpenSSL
+libcrypto*.so                   OpenSSL
+libcurl*.so                     curl
+libpng*.so                      libpng
+libjpeg*.so                     libjpeg
+libwebp*.so                     libwebp
+libavcodec*.so                  FFmpeg
+libavformat*.so                 FFmpeg
+libavutil*.so                   FFmpeg
+libswscale*.so                  FFmpeg
+libswresample*.so               FFmpeg
+libopencv*.so                   OpenCV
+libtensorflowlite*.so           TensorFlow Lite
+librealm-jni.so                 Realm
+libconscrypt_jni.so             Conscrypt
+libimagepipeline.so             Fresco
+libnative-imagetranscoder.so    Fresco
+libnative-filters.so            Fresco
+libgifimage.so                  Fresco
+libyoga.so                      Yoga
+libfolly_runtime.so             Folly
+libglog.so                      glog
+libbarhopper*.so                ML Kit 바코드
+libmlkit*.so                    ML Kit
+libxdelta3*.so                  xdelta3

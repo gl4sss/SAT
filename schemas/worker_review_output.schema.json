@@ -1,0 +1,295 @@
+{
+  "$defs": {
+    "FindingDraft": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PrimitiveSide"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "category": {
+          "minLength": 1,
+          "title": "Category",
+          "type": "string"
+        },
+        "constraints": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Constraints"
+        },
+        "kind": {
+          "$ref": "#/$defs/FindingKind"
+        },
+        "line_end": {
+          "minimum": 1,
+          "title": "Line End",
+          "type": "integer"
+        },
+        "line_start": {
+          "minimum": 1,
+          "title": "Line Start",
+          "type": "integer"
+        },
+        "precondition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PrimitiveSide"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rationale": {
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        },
+        "snippet": {
+          "minLength": 1,
+          "title": "Snippet",
+          "type": "string"
+        },
+        "trust_assumption": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Trust Assumption"
+        },
+        "unit_id": {
+          "pattern": "^U-\\d{6,}$",
+          "title": "Unit Id",
+          "type": "string"
+        },
+        "unverified": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unverified",
+          "type": "array"
+        },
+        "verified": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Verified",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "category",
+        "unit_id",
+        "line_start",
+        "line_end",
+        "snippet",
+        "rationale",
+        "precondition",
+        "capability",
+        "constraints",
+        "trust_assumption",
+        "verified",
+        "unverified"
+      ],
+      "title": "FindingDraft",
+      "type": "object"
+    },
+    "FindingKind": {
+      "enum": [
+        "부실 코드",
+        "진입점",
+        "영향 지점",
+        "알려진 취약점"
+      ],
+      "title": "FindingKind",
+      "type": "string"
+    },
+    "InjectionSuspect": {
+      "additionalProperties": false,
+      "description": "REV-12.",
+      "properties": {
+        "line_end": {
+          "minimum": 1,
+          "title": "Line End",
+          "type": "integer"
+        },
+        "line_start": {
+          "minimum": 1,
+          "title": "Line Start",
+          "type": "integer"
+        },
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "unit_id": {
+          "pattern": "^U-\\d{6,}$",
+          "title": "Unit Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "unit_id",
+        "line_start",
+        "line_end",
+        "text"
+      ],
+      "title": "InjectionSuspect",
+      "type": "object"
+    },
+    "PrimitiveSide": {
+      "additionalProperties": false,
+      "description": "REV-16, REV-21: 전제 또는 능력. 표준 태그와 설명으로 적는다.",
+      "properties": {
+        "tag": {
+          "minLength": 1,
+          "title": "Tag",
+          "type": "string"
+        },
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag",
+        "text"
+      ],
+      "title": "PrimitiveSide",
+      "type": "object"
+    },
+    "UnitResult": {
+      "additionalProperties": false,
+      "properties": {
+        "calls": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Calls",
+          "type": "array"
+        },
+        "summary": {
+          "minLength": 1,
+          "title": "Summary",
+          "type": "string"
+        },
+        "unit_id": {
+          "pattern": "^U-\\d{6,}$",
+          "title": "Unit Id",
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        }
+      },
+      "required": [
+        "unit_id",
+        "verdict",
+        "summary",
+        "calls"
+      ],
+      "title": "UnitResult",
+      "type": "object"
+    },
+    "UnobtainedSignal": {
+      "additionalProperties": false,
+      "description": "REV-13.",
+      "properties": {
+        "line_end": {
+          "minimum": 1,
+          "title": "Line End",
+          "type": "integer"
+        },
+        "line_start": {
+          "minimum": 1,
+          "title": "Line Start",
+          "type": "integer"
+        },
+        "rationale": {
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        },
+        "unit_id": {
+          "pattern": "^U-\\d{6,}$",
+          "title": "Unit Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "unit_id",
+        "line_start",
+        "line_end",
+        "rationale"
+      ],
+      "title": "UnobtainedSignal",
+      "type": "object"
+    },
+    "Verdict": {
+      "enum": [
+        "이상 없음",
+        "부실 코드 있음"
+      ],
+      "title": "Verdict",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "findings": {
+      "items": {
+        "$ref": "#/$defs/FindingDraft"
+      },
+      "title": "Findings",
+      "type": "array"
+    },
+    "injection_suspects": {
+      "items": {
+        "$ref": "#/$defs/InjectionSuspect"
+      },
+      "title": "Injection Suspects",
+      "type": "array"
+    },
+    "units": {
+      "items": {
+        "$ref": "#/$defs/UnitResult"
+      },
+      "title": "Units",
+      "type": "array"
+    },
+    "unobtained": {
+      "items": {
+        "$ref": "#/$defs/UnobtainedSignal"
+      },
+      "title": "Unobtained",
+      "type": "array"
+    }
+  },
+  "required": [
+    "units",
+    "findings",
+    "unobtained",
+    "injection_suspects"
+  ],
+  "title": "ReviewOutput",
+  "type": "object"
+}

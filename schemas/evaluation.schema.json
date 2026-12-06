@@ -1,0 +1,176 @@
+{
+  "$defs": {
+    "EvalItem": {
+      "additionalProperties": false,
+      "properties": {
+        "answer_id": {
+          "minLength": 1,
+          "title": "Answer Id",
+          "type": "string"
+        },
+        "matched_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Matched Ids",
+          "type": "array"
+        },
+        "outcome": {
+          "$ref": "#/$defs/EvalOutcome"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        }
+      },
+      "required": [
+        "answer_id",
+        "outcome"
+      ],
+      "title": "EvalItem",
+      "type": "object"
+    },
+    "EvalOutcome": {
+      "description": "EVL-03.",
+      "enum": [
+        "체인으로 성립",
+        "부실 코드로만 기록",
+        "놓침"
+      ],
+      "title": "EvalOutcome",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "EVL-03.",
+  "properties": {
+    "answers_sha256": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Answers Sha256"
+    },
+    "app": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "App"
+    },
+    "config": {
+      "additionalProperties": true,
+      "title": "Config",
+      "type": "object"
+    },
+    "created_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Created At"
+    },
+    "extra_findings": {
+      "minimum": 0,
+      "title": "Extra Findings",
+      "type": "integer"
+    },
+    "label": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Label"
+    },
+    "model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Model"
+    },
+    "project": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Project"
+    },
+    "prompt_versions": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Prompt Versions",
+      "type": "object"
+    },
+    "reasoning_effort": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reasoning Effort"
+    },
+    "results": {
+      "items": {
+        "$ref": "#/$defs/EvalItem"
+      },
+      "title": "Results",
+      "type": "array"
+    },
+    "run_id": {
+      "minLength": 1,
+      "title": "Run Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "run_id",
+    "results",
+    "extra_findings"
+  ],
+  "title": "Evaluation",
+  "type": "object"
+}

@@ -1,0 +1,387 @@
+{
+  "$defs": {
+    "FindingKind": {
+      "enum": [
+        "부실 코드",
+        "진입점",
+        "영향 지점",
+        "알려진 취약점"
+      ],
+      "title": "FindingKind",
+      "type": "string"
+    },
+    "FindingStatus": {
+      "enum": [
+        "등록",
+        "기각",
+        "사용자 기각"
+      ],
+      "title": "FindingStatus",
+      "type": "string"
+    },
+    "KnownVuln": {
+      "additionalProperties": false,
+      "description": "SCP-11.",
+      "properties": {
+        "library": {
+          "minLength": 1,
+          "title": "Library",
+          "type": "string"
+        },
+        "version": {
+          "minLength": 1,
+          "title": "Version",
+          "type": "string"
+        },
+        "version_evidence": {
+          "minLength": 1,
+          "title": "Version Evidence",
+          "type": "string"
+        },
+        "vuln_id": {
+          "minLength": 1,
+          "title": "Vuln Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "library",
+        "version",
+        "vuln_id",
+        "version_evidence"
+      ],
+      "title": "KnownVuln",
+      "type": "object"
+    },
+    "Location": {
+      "additionalProperties": false,
+      "description": "EVD-02.",
+      "properties": {
+        "bundle_path": {
+          "title": "Bundle Path",
+          "type": "string"
+        },
+        "byte_offset": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Byte Offset"
+        },
+        "container_path": {
+          "minLength": 1,
+          "title": "Container Path",
+          "type": "string"
+        },
+        "line_end": {
+          "minimum": 1,
+          "title": "Line End",
+          "type": "integer"
+        },
+        "line_start": {
+          "minimum": 1,
+          "title": "Line Start",
+          "type": "integer"
+        },
+        "native": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NativeLocation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "snippet": {
+          "minLength": 1,
+          "title": "Snippet",
+          "type": "string"
+        },
+        "snippet_sha256": {
+          "title": "Snippet Sha256",
+          "type": "string"
+        },
+        "symbol": {
+          "minLength": 1,
+          "title": "Symbol",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bundle_path",
+        "line_start",
+        "line_end",
+        "symbol",
+        "container_path",
+        "snippet",
+        "snippet_sha256"
+      ],
+      "title": "Location",
+      "type": "object"
+    },
+    "NativeLocation": {
+      "additionalProperties": false,
+      "description": "EVD-03.",
+      "properties": {
+        "file_offset": {
+          "minimum": 0,
+          "title": "File Offset",
+          "type": "integer"
+        },
+        "library": {
+          "minLength": 1,
+          "title": "Library",
+          "type": "string"
+        },
+        "virtual_address": {
+          "minimum": 0,
+          "title": "Virtual Address",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "library",
+        "virtual_address",
+        "file_offset"
+      ],
+      "title": "NativeLocation",
+      "type": "object"
+    },
+    "Origin": {
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "minLength": 1,
+          "title": "Run Id",
+          "type": "string"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
+        "stage": {
+          "minLength": 1,
+          "title": "Stage",
+          "type": "string"
+        },
+        "work_unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Work Unit Id"
+        }
+      },
+      "required": [
+        "stage",
+        "run_id"
+      ],
+      "title": "Origin",
+      "type": "object"
+    },
+    "PrimitiveSide": {
+      "additionalProperties": false,
+      "description": "REV-16, REV-21: 전제 또는 능력. 표준 태그와 설명으로 적는다.",
+      "properties": {
+        "tag": {
+          "minLength": 1,
+          "title": "Tag",
+          "type": "string"
+        },
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag",
+        "text"
+      ],
+      "title": "PrimitiveSide",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "EVD-04.",
+  "properties": {
+    "capability": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PrimitiveSide"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "category": {
+      "minLength": 1,
+      "title": "Category",
+      "type": "string"
+    },
+    "constraints": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Constraints"
+    },
+    "group_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Group Id"
+    },
+    "id": {
+      "pattern": "^F-\\d{6}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "#/$defs/FindingKind"
+    },
+    "known_vuln": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/KnownVuln"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "location": {
+      "items": {
+        "$ref": "#/$defs/Location"
+      },
+      "title": "Location",
+      "type": "array"
+    },
+    "origin": {
+      "$ref": "#/$defs/Origin"
+    },
+    "precondition": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PrimitiveSide"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "rationale": {
+      "minLength": 1,
+      "title": "Rationale",
+      "type": "string"
+    },
+    "related_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Related Ids",
+      "type": "array"
+    },
+    "status": {
+      "$ref": "#/$defs/FindingStatus",
+      "default": "등록"
+    },
+    "status_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Status At"
+    },
+    "status_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Status Reason"
+    },
+    "trust_assumption": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Trust Assumption"
+    },
+    "unverified": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Unverified",
+      "type": "array"
+    },
+    "verified": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Verified",
+      "type": "array"
+    }
+  },
+  "required": [
+    "id",
+    "kind",
+    "category",
+    "rationale",
+    "verified",
+    "unverified",
+    "origin"
+  ],
+  "title": "Finding",
+  "type": "object"
+}

@@ -1,0 +1,248 @@
+{
+  "$defs": {
+    "CandidateVerdict": {
+      "additionalProperties": false,
+      "description": "ESC-03: 연결 후보 하나의 가설과 판정.",
+      "properties": {
+        "from_id": {
+          "pattern": "^F-\\d{6}$",
+          "title": "From Id",
+          "type": "string"
+        },
+        "holds": {
+          "title": "Holds",
+          "type": "boolean"
+        },
+        "hypothesis": {
+          "minLength": 1,
+          "title": "Hypothesis",
+          "type": "string"
+        },
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "to_id": {
+          "pattern": "^F-\\d{6}$",
+          "title": "To Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from_id",
+        "to_id",
+        "hypothesis",
+        "holds",
+        "reason"
+      ],
+      "title": "CandidateVerdict",
+      "type": "object"
+    },
+    "MissingLink": {
+      "additionalProperties": false,
+      "description": "ESC-07.",
+      "properties": {
+        "capability": {
+          "minLength": 1,
+          "title": "Capability",
+          "type": "string"
+        },
+        "next_unit_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Next Unit Ids",
+          "type": "array"
+        },
+        "precondition": {
+          "minLength": 1,
+          "title": "Precondition",
+          "type": "string"
+        },
+        "searched": {
+          "minLength": 1,
+          "title": "Searched",
+          "type": "string"
+        }
+      },
+      "required": [
+        "precondition",
+        "capability",
+        "searched"
+      ],
+      "title": "MissingLink",
+      "type": "object"
+    },
+    "OpenMissingLink": {
+      "additionalProperties": false,
+      "description": "빠진 고리와, 그것이 막고 있는 체인.",
+      "properties": {
+        "chain_id": {
+          "anyOf": [
+            {
+              "pattern": "^C-\\d{6}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chain Id"
+        },
+        "link": {
+          "$ref": "#/$defs/MissingLink"
+        }
+      },
+      "required": [
+        "link"
+      ],
+      "title": "OpenMissingLink",
+      "type": "object"
+    },
+    "SourceRef": {
+      "additionalProperties": false,
+      "description": "증적 묶음 안의 한 구간. 열람한 위치(ESC-19)와 고리의 근거(ESC-16)에 쓴다.",
+      "properties": {
+        "bundle_path": {
+          "title": "Bundle Path",
+          "type": "string"
+        },
+        "line_end": {
+          "minimum": 1,
+          "title": "Line End",
+          "type": "integer"
+        },
+        "line_start": {
+          "minimum": 1,
+          "title": "Line Start",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bundle_path",
+        "line_start",
+        "line_end"
+      ],
+      "title": "SourceRef",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "취약점 키우기 작업 단위 하나의 기록 (ESC-05, ESC-19).",
+  "properties": {
+    "assessed_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Assessed Ids",
+      "type": "array"
+    },
+    "candidate_verdicts": {
+      "items": {
+        "$ref": "#/$defs/CandidateVerdict"
+      },
+      "title": "Candidate Verdicts",
+      "type": "array"
+    },
+    "chain_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Chain Ids",
+      "type": "array"
+    },
+    "changed": {
+      "default": false,
+      "title": "Changed",
+      "type": "boolean"
+    },
+    "finding_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Finding Ids",
+      "type": "array"
+    },
+    "finished_at": {
+      "title": "Finished At",
+      "type": "string"
+    },
+    "kind": {
+      "minLength": 1,
+      "title": "Kind",
+      "type": "string"
+    },
+    "merged_chain_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Merged Chain Ids",
+      "type": "array"
+    },
+    "missing_links": {
+      "items": {
+        "$ref": "#/$defs/OpenMissingLink"
+      },
+      "title": "Missing Links",
+      "type": "array"
+    },
+    "new_finding_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "New Finding Ids",
+      "type": "array"
+    },
+    "opened": {
+      "items": {
+        "$ref": "#/$defs/SourceRef"
+      },
+      "title": "Opened",
+      "type": "array"
+    },
+    "replaced_chain_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Replaced Chain Ids",
+      "type": "array"
+    },
+    "round": {
+      "minimum": 1,
+      "title": "Round",
+      "type": "integer"
+    },
+    "session_id": {
+      "minLength": 1,
+      "title": "Session Id",
+      "type": "string"
+    },
+    "started_at": {
+      "title": "Started At",
+      "type": "string"
+    },
+    "tool_calls": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Tool Calls",
+      "type": "integer"
+    },
+    "work_unit_id": {
+      "minLength": 1,
+      "title": "Work Unit Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "work_unit_id",
+    "kind",
+    "round",
+    "session_id",
+    "started_at",
+    "finished_at"
+  ],
+  "title": "EscalationRecord",
+  "type": "object"
+}

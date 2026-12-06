@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}{{ name }} · 사용자 요청{% endblock %}
+{% block main %}
+{% if error %}<p class="notice error">{{ error }}</p>{% endif %}
+
+<h2>응답을 기다리는 요청</h2>
+{% if pending %}
+{% for r in pending %}
+<article class="request{% if r.blocking %} blocking{% endif %}">
+  <header>
+    <b>{{ r.id }}</b>
+    <span class="tag tag-plain">{{ r.type }}</span>
+    <span class="tag {% if r.blocking %}tag-warn{% else %}tag-plain{% endif %}">{% if r.blocking %}차단{% else %}비차단{% endif %}</span>
+    <span class="muted small">{{ r.created_at }}</span>
+    {% set due = deadlines.get(r.id) %}
+    {% if due %}
+    <span class="tag tag-warn countdown" data-deadline="{{ due.at }}" data-choice="{{ due.choice }}">응답이 없으면 {{ due.wait }}초 뒤 `{{ due.choice }}`으로 자동 응답</span>
+    {% endif %}
+  </header>
+  <p class="pre">{{ r.reason | ticks }}</p>
+  <p class="pre"><b>할 일.</b> {{ r.todo | ticks }}</p>
+  {% if r.affected_units %}
+  <p class="muted small">영향받는 검토 단위 {{ r.affected_units | length | num }}개</p>
+  {% endif %}
+  {% if r.error_text %}<pre class="error-text">{{ r.error_text }}</pre>{% endif %}
+  <form method="post" action="{{ url_for('respond', name=name, request_id=r.id) }}" class="answer">
+    <input type="hidden" name="token" value="{{ token }}">
+    <fieldset>
+      <legend>선택지</legend>
+      {% for option in r.options %}
+      <label><input type="radio" name="choice" value="{{ option }}" required> {{ option }}</label>
+      {% endfor %}
+    </fieldset>
+    <label class="field">메모 (선택)
+      <input type="text" name="note" maxlength="300">
+    </label>
+    <button type="submit">응답</button>
+  </form>
+</article>
+{% endfor %}
+{% else %}
+<p class="muted">응답을 기다리는 요청이 없다.</p>
+{% endif %}
+
+<h2>지난 요청</h2>
+{% if answered %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>ID</th><th>유형</th><th>사유</th><th>응답</th><th>응답 시각</th></tr></thead>
+  <tbody>
+    {% for r in answered %}
+    <tr>
+      <td>{{ r.id }}</td>
+      <td>{{ r.type }}</td>
+      <td class="clip">{{ r.reason }}</td>
+      <td>{{ r.response }}{% if r.response_note %} <span class="muted">({{ r.response_note }})</span>{% endif %}</td>
+      <td>{{ r.responded_at }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="muted">지난 요청이 없다.</p>
+{% endif %}
+{% endblock %}

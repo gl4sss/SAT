@@ -1,0 +1,125 @@
+{
+  "$defs": {
+    "RequestType": {
+      "description": "REQ-02.",
+      "enum": [
+        "도구 연결",
+        "자료 공급",
+        "판단"
+      ],
+      "title": "RequestType",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "REQ-05.",
+  "properties": {
+    "affected_units": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Affected Units",
+      "type": "array"
+    },
+    "affected_work_units": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Affected Work Units",
+      "type": "array"
+    },
+    "blocking": {
+      "title": "Blocking",
+      "type": "boolean"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    },
+    "error_text": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Error Text"
+    },
+    "id": {
+      "pattern": "^R-\\d{6}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "options": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Options",
+      "type": "array"
+    },
+    "reason": {
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+    },
+    "responded_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Responded At"
+    },
+    "response": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Response"
+    },
+    "response_note": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Response Note"
+    },
+    "todo": {
+      "minLength": 1,
+      "title": "Todo",
+      "type": "string"
+    },
+    "type": {
+      "$ref": "#/$defs/RequestType"
+    }
+  },
+  "required": [
+    "id",
+    "type",
+    "blocking",
+    "reason",
+    "todo",
+    "options",
+    "created_at"
+  ],
+  "title": "UserRequest",
+  "type": "object"
+}

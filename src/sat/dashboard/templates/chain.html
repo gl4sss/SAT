@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% from "_parts.html" import excerpt, status_tag %}
+{% block title %}{{ name }} · {{ d.chain.id }}{% endblock %}
+{% block main %}
+<p><a href="{{ url_for('chains', name=name) }}">← 체인 목록</a></p>
+<h1>{{ d.chain.id }} {{ status_tag(d.chain.status.value) }}</h1>
+{% if d.chain.status_reason %}<p class="notice">{{ d.chain.status_reason }}</p>{% endif %}
+<p class="lead">{{ d.chain.hypothesis }}</p>
+
+<dl class="facts">
+  <dt>공격자 전제</dt><dd>{{ d.chain.attacker_model | join(', ') }}</dd>
+  <dt>발생 가능성</dt><dd><b>{{ d.chain.likelihood.grade }}</b> · {{ d.chain.likelihood.rationale }}</dd>
+  <dt>영향</dt><dd><b>{{ d.chain.impact.grade }}</b> · {{ d.chain.impact.rationale }}</dd>
+  {% if d.report %}
+  <dt>취약점 보고서</dt><dd><a href="{{ url_for('reports', name=name, file=d.report) }}">{{ d.report }}</a></dd>
+  {% endif %}
+</dl>
+
+<h2>고리</h2>
+<ol class="links">
+  {% for item in d.links %}
+  <li>
+    <div class="link-head">
+      <a href="{{ url_for('finding', name=name, finding_id=item.link.finding_id) }}">{{ item.link.finding_id }}</a>
+      <span class="tag {% if item.link.verified %}tag-ok{% else %}tag-warn{% endif %}">{% if item.link.verified %}원문으로 확인함{% else %}확인하지 못함{% endif %}</span>
+      {% if item.finding and item.finding.status.value != '등록' %}<span class="tag tag-off">{{ item.finding.status }}</span>{% endif %}
+    </div>
+    <p><span class="muted">충족하는 전제</span> {{ item.link.satisfies }}<br><span class="muted">얻는 능력</span> {{ item.link.gains }}</p>
+    {% if item.location %}{{ excerpt(item.excerpt, item.location.bundle_path) }}{% endif %}
+    {% if item.link.evidence %}
+    <p class="muted small">확인한 위치: <code>{{ item.link.evidence.bundle_path }}</code> {{ item.link.evidence.line_start }}–{{ item.link.evidence.line_end }}행</p>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ol>
+
+{% if d.chain.missing_links %}
+<h2>빠진 고리</h2>
+<ul class="plain">
+  {% for m in d.chain.missing_links %}
+  <li><b>{{ m.precondition }}</b> → <b>{{ m.capability }}</b><br><span class="muted">찾아본 범위: {{ m.searched }}</span>{% if m.next_unit_ids %}<br><span class="muted">다음에 찾아볼 단위: {{ m.next_unit_ids | join(', ') }}</span>{% endif %}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+{% if d.chain.escalation_attempts %}
+<h2>영향 확대 시도</h2>
+<ul class="plain">
+  {% for a in d.chain.escalation_attempts %}
+  <li><b>{{ a.direction }}</b><br>{{ a.result }}{% if a.failure_reason %}<br><span class="muted">실패 사유: {{ a.failure_reason }}</span>{% endif %}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+{% if d.chain.dynamic_checks %}
+<h2>동적 검증 필요 항목</h2>
+<ul class="plain">
+  {% for check in d.chain.dynamic_checks %}<li><b>{{ check.what }}</b><br><span class="muted">확인 방법: {{ check.how }}</span></li>{% endfor %}
+</ul>
+{% endif %}
+
+{% if d.chain.assumptions %}
+<h2>가정</h2>
+<ul class="plain">{% for a in d.chain.assumptions %}<li>{{ a }}</li>{% endfor %}</ul>
+{% endif %}
+
+{% if d.repro %}
+<h2>재현 절차 초안 <span class="sub">실행하지 않음</span></h2>
+<pre class="pre boxed">{{ d.repro }}</pre>
+{% endif %}
+{% endblock %}

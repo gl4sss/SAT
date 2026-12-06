@@ -1,0 +1,115 @@
+{
+  "$defs": {
+    "Graded_Impact_": {
+      "additionalProperties": false,
+      "properties": {
+        "grade": {
+          "$ref": "#/$defs/Impact"
+        },
+        "rationale": {
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        }
+      },
+      "required": [
+        "grade",
+        "rationale"
+      ],
+      "title": "Graded[Impact]",
+      "type": "object"
+    },
+    "Graded_Likelihood_": {
+      "additionalProperties": false,
+      "properties": {
+        "grade": {
+          "$ref": "#/$defs/Likelihood"
+        },
+        "rationale": {
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        }
+      },
+      "required": [
+        "grade",
+        "rationale"
+      ],
+      "title": "Graded[Likelihood]",
+      "type": "object"
+    },
+    "Impact": {
+      "description": "요구 명세서 6.2절.",
+      "enum": [
+        "치명",
+        "높음",
+        "중간",
+        "낮음"
+      ],
+      "title": "Impact",
+      "type": "string"
+    },
+    "Likelihood": {
+      "description": "요구 명세서 6.1절.",
+      "enum": [
+        "확정(정적)",
+        "유력",
+        "가능",
+        "낮음"
+      ],
+      "title": "Likelihood",
+      "type": "string"
+    },
+    "TriageAssessment": {
+      "additionalProperties": false,
+      "description": "ESC-22: 선별 평가 하나.",
+      "properties": {
+        "chainable": {
+          "title": "Chainable",
+          "type": "boolean"
+        },
+        "finding_id": {
+          "pattern": "^F-\\d{6}$",
+          "title": "Finding Id",
+          "type": "string"
+        },
+        "impact": {
+          "$ref": "#/$defs/Graded_Impact_"
+        },
+        "likelihood": {
+          "$ref": "#/$defs/Graded_Likelihood_"
+        },
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "finding_id",
+        "likelihood",
+        "impact",
+        "chainable",
+        "reason"
+      ],
+      "title": "TriageAssessment",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "assessments": {
+      "items": {
+        "$ref": "#/$defs/TriageAssessment"
+      },
+      "minItems": 1,
+      "title": "Assessments",
+      "type": "array"
+    }
+  },
+  "required": [
+    "assessments"
+  ],
+  "title": "TriageOutput",
+  "type": "object"
+}

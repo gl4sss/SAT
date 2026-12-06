@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}SAT · 프로젝트{% endblock %}
+{% block main %}
+<h1>프로젝트</h1>
+{% if projects %}
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr>
+      <th>이름</th><th>대상</th><th>단계</th><th class="right">커버리지</th>
+      <th>마지막 작업</th><th class="right">대기 요청</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for p in projects %}
+    <tr>
+      <td><a href="{{ url_for('overview', name=p.name) }}">{{ p.name }}</a></td>
+      <td>{{ p.targets | join(', ') or '(없음)' }}</td>
+      <td>{{ p.stage.value }}</td>
+      <td class="right">
+        {{ '%.1f' | format(p.coverage.percent) }}%
+        <span class="muted">({{ p.coverage.done_units | num }} / {{ p.coverage.total_units | num }})</span>
+      </td>
+      <td>{{ p.last_activity or '-' }}</td>
+      <td class="right">{{ p.pending_requests }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="muted">프로젝트가 없다. <code>sat new &lt;이름&gt;</code>으로 만든다.</p>
+{% endif %}
+{% endblock %}

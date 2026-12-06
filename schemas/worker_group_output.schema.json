@@ -1,0 +1,46 @@
+{
+  "$defs": {
+    "ChainGroup": {
+      "additionalProperties": false,
+      "description": "같은 취약점을 다루는 체인의 묶음.",
+      "properties": {
+        "chain_ids": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Chain Ids",
+          "type": "array"
+        },
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "chain_ids",
+        "reason"
+      ],
+      "title": "ChainGroup",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "RPT-11: 보고서를 쓸 체인을 취약점 단위로 묶은 결과.",
+  "properties": {
+    "groups": {
+      "items": {
+        "$ref": "#/$defs/ChainGroup"
+      },
+      "minItems": 1,
+      "title": "Groups",
+      "type": "array"
+    }
+  },
+  "required": [
+    "groups"
+  ],
+  "title": "GroupOutput",
+  "type": "object"
+}

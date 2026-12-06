@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}{{ name }} · 품질과 사용량{% endblock %}
+{% block main %}
+<h2>표본 재검토의 미탐률</h2>
+{% if q.recheck %}
+<p>상태: <b>{{ q.recheck.status }}</b> · 표본 {{ q.recheck.sample_units | num }}개 · 기준 {{ q.recheck.threshold | percent }}</p>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>코드 종류</th><th class="right">표본</th><th class="right">재검토함</th><th class="right">놓친 단위</th><th class="right">미탐률</th></tr></thead>
+  <tbody>
+    {% for kind, entry in q.recheck.by_kind | dictsort %}
+    <tr>
+      <td>{{ kind }}</td><td class="right">{{ entry.sampled | num }}</td><td class="right">{{ entry.rechecked | num }}</td>
+      <td class="right">{{ entry.missed | num }}</td>
+      <td class="right"><b>{{ entry.miss_rate | percent }}</b></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if q.recheck.full_recheck_kinds %}
+<p class="notice">미탐률이 기준을 넘어 전체를 다시 검토한 종류: {{ q.recheck.full_recheck_kinds | join(', ') }}</p>
+{% endif %}
+{% else %}
+<p class="muted">표본 재검토를 아직 하지 않았다. 코드 검토가 끝나면 돈다.</p>
+{% endif %}
+
+<h2>작업 단위</h2>
+{% if q.work %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>단계</th><th class="right">작업 단위</th><th class="right">완료</th><th class="right">대기</th><th class="right">실패·닫음</th><th class="right">시도</th><th class="right">실패한 시도</th><th class="right">실패율</th></tr></thead>
+  <tbody>
+    {% for row in q.work %}
+    <tr>
+      <td>{{ row.stage }}</td><td class="right">{{ row.units | num }}</td><td class="right">{{ row.done | num }}</td>
+      <td class="right">{{ row.waiting | num }}</td><td class="right">{{ row.given_up | num }}</td>
+      <td class="right">{{ row.attempts | num }}</td><td class="right">{{ row.failed_attempts | num }}</td>
+      <td class="right"><b>{{ row.failure_rate | percent }}</b></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="muted small">실패율은 시도 가운데 완료로 이어지지 않은 것의 비율이다. 형식 검증이나 인용 대조에 불합격한 응답도 실패한 시도로 센다.</p>
+{% else %}
+<p class="muted">작업 단위가 아직 없다.</p>
+{% endif %}
+
+<h2>워커 호출과 사용량</h2>
+{% if q.usage %}
+<dl class="facts">
+  <dt>호출</dt><dd>{{ q.usage.calls | num }}회</dd>
+  <dt>실패하거나 거부된 호출</dt><dd>{{ q.usage.failed_calls | num }}회 ({{ q.call_failure_rate | percent }})</dd>
+  <dt>검증 불합격 (3·4단계)</dt><dd>{{ q.validation_rejections | num }}회</dd>
+  <dt>입력 토큰</dt><dd>{{ q.usage.input_tokens | num }}</dd>
+  {% if q.usage.cached_input_tokens %}<dt>그 가운데 캐시에서 읽은 것</dt><dd>{{ q.usage.cached_input_tokens | num }}</dd>{% endif %}
+  <dt>출력 토큰</dt><dd>{{ q.usage.output_tokens | num }}</dd>
+  <dt>워커가 쓴 시간</dt><dd>{{ q.usage.seconds | num }}초</dd>
+  <dt>토큰 한도</dt><dd>{% if q.token_budget %}{{ q.token_budget | num }}{% else %}설정하지 않음{% endif %}</dd>
+</dl>
+<p class="muted small">모델이 작업을 거부한 호출은 따로 가려내지 못해 실패한 호출에 함께 센다.</p>
+{% else %}
+<p class="muted">워커를 아직 부르지 않았다.</p>
+{% endif %}
+{% endblock %}

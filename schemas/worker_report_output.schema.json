@@ -1,0 +1,93 @@
+{
+  "$defs": {
+    "CitedNumber": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "title": "CitedNumber",
+      "type": "object"
+    },
+    "CitedSnippet": {
+      "additionalProperties": false,
+      "properties": {
+        "bundle_path": {
+          "title": "Bundle Path",
+          "type": "string"
+        },
+        "line_end": {
+          "minimum": 1,
+          "title": "Line End",
+          "type": "integer"
+        },
+        "line_start": {
+          "minimum": 1,
+          "title": "Line Start",
+          "type": "integer"
+        },
+        "snippet": {
+          "minLength": 1,
+          "title": "Snippet",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bundle_path",
+        "line_start",
+        "line_end",
+        "snippet"
+      ],
+      "title": "CitedSnippet",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "cited_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Cited Ids",
+      "type": "array"
+    },
+    "cited_numbers": {
+      "items": {
+        "$ref": "#/$defs/CitedNumber"
+      },
+      "title": "Cited Numbers",
+      "type": "array"
+    },
+    "cited_snippets": {
+      "items": {
+        "$ref": "#/$defs/CitedSnippet"
+      },
+      "title": "Cited Snippets",
+      "type": "array"
+    },
+    "markdown": {
+      "minLength": 1,
+      "title": "Markdown",
+      "type": "string"
+    }
+  },
+  "required": [
+    "markdown",
+    "cited_ids",
+    "cited_numbers",
+    "cited_snippets"
+  ],
+  "title": "ReportOutput",
+  "type": "object"
+}

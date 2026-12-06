@@ -1,0 +1,104 @@
+{
+  "$defs": {
+    "NativeLocation": {
+      "additionalProperties": false,
+      "description": "EVD-03.",
+      "properties": {
+        "file_offset": {
+          "minimum": 0,
+          "title": "File Offset",
+          "type": "integer"
+        },
+        "library": {
+          "minLength": 1,
+          "title": "Library",
+          "type": "string"
+        },
+        "virtual_address": {
+          "minimum": 0,
+          "title": "Virtual Address",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "library",
+        "virtual_address",
+        "file_offset"
+      ],
+      "title": "NativeLocation",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "EVD-02.",
+  "properties": {
+    "bundle_path": {
+      "title": "Bundle Path",
+      "type": "string"
+    },
+    "byte_offset": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Byte Offset"
+    },
+    "container_path": {
+      "minLength": 1,
+      "title": "Container Path",
+      "type": "string"
+    },
+    "line_end": {
+      "minimum": 1,
+      "title": "Line End",
+      "type": "integer"
+    },
+    "line_start": {
+      "minimum": 1,
+      "title": "Line Start",
+      "type": "integer"
+    },
+    "native": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NativeLocation"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "snippet": {
+      "minLength": 1,
+      "title": "Snippet",
+      "type": "string"
+    },
+    "snippet_sha256": {
+      "title": "Snippet Sha256",
+      "type": "string"
+    },
+    "symbol": {
+      "minLength": 1,
+      "title": "Symbol",
+      "type": "string"
+    }
+  },
+  "required": [
+    "bundle_path",
+    "line_start",
+    "line_end",
+    "symbol",
+    "container_path",
+    "snippet",
+    "snippet_sha256"
+  ],
+  "title": "Location",
+  "type": "object"
+}

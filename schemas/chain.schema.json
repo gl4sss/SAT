@@ -1,0 +1,444 @@
+{
+  "$defs": {
+    "AttackerModel": {
+      "description": "ESC-06.",
+      "enum": [
+        "같은 기기의 악성 앱",
+        "원격 서버·콘텐츠 제공자",
+        "네트워크 중간자",
+        "물리 접근",
+        "악성 링크·파일을 여는 사용자"
+      ],
+      "title": "AttackerModel",
+      "type": "string"
+    },
+    "ChainLink": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "finding_id": {
+          "pattern": "^F-\\d{6}$",
+          "title": "Finding Id",
+          "type": "string"
+        },
+        "gains": {
+          "minLength": 1,
+          "title": "Gains",
+          "type": "string"
+        },
+        "satisfies": {
+          "minLength": 1,
+          "title": "Satisfies",
+          "type": "string"
+        },
+        "verified": {
+          "title": "Verified",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "finding_id",
+        "satisfies",
+        "gains",
+        "verified"
+      ],
+      "title": "ChainLink",
+      "type": "object"
+    },
+    "ChainStatus": {
+      "enum": [
+        "성립",
+        "미성립",
+        "재평가 필요"
+      ],
+      "title": "ChainStatus",
+      "type": "string"
+    },
+    "DynamicCheck": {
+      "additionalProperties": false,
+      "description": "ESC-11.",
+      "properties": {
+        "how": {
+          "minLength": 1,
+          "title": "How",
+          "type": "string"
+        },
+        "what": {
+          "minLength": 1,
+          "title": "What",
+          "type": "string"
+        }
+      },
+      "required": [
+        "what",
+        "how"
+      ],
+      "title": "DynamicCheck",
+      "type": "object"
+    },
+    "EntrySurface": {
+      "description": "체인의 출발점이 되는 값이 앱에 들어오는 외부 경로.",
+      "enum": [
+        "deep-link",
+        "web-content",
+        "file-import",
+        "push",
+        "server-response",
+        "network"
+      ],
+      "title": "EntrySurface",
+      "type": "string"
+    },
+    "EscalationAttempt": {
+      "additionalProperties": false,
+      "description": "ESC-08.",
+      "properties": {
+        "direction": {
+          "minLength": 1,
+          "title": "Direction",
+          "type": "string"
+        },
+        "failure_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Failure Reason"
+        },
+        "result": {
+          "minLength": 1,
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "direction",
+        "result"
+      ],
+      "title": "EscalationAttempt",
+      "type": "object"
+    },
+    "Graded_Impact_": {
+      "additionalProperties": false,
+      "properties": {
+        "grade": {
+          "$ref": "#/$defs/Impact"
+        },
+        "rationale": {
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        }
+      },
+      "required": [
+        "grade",
+        "rationale"
+      ],
+      "title": "Graded[Impact]",
+      "type": "object"
+    },
+    "Graded_Likelihood_": {
+      "additionalProperties": false,
+      "properties": {
+        "grade": {
+          "$ref": "#/$defs/Likelihood"
+        },
+        "rationale": {
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        }
+      },
+      "required": [
+        "grade",
+        "rationale"
+      ],
+      "title": "Graded[Likelihood]",
+      "type": "object"
+    },
+    "Impact": {
+      "description": "요구 명세서 6.2절.",
+      "enum": [
+        "치명",
+        "높음",
+        "중간",
+        "낮음"
+      ],
+      "title": "Impact",
+      "type": "string"
+    },
+    "Likelihood": {
+      "description": "요구 명세서 6.1절.",
+      "enum": [
+        "확정(정적)",
+        "유력",
+        "가능",
+        "낮음"
+      ],
+      "title": "Likelihood",
+      "type": "string"
+    },
+    "MissingLink": {
+      "additionalProperties": false,
+      "description": "ESC-07.",
+      "properties": {
+        "capability": {
+          "minLength": 1,
+          "title": "Capability",
+          "type": "string"
+        },
+        "next_unit_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Next Unit Ids",
+          "type": "array"
+        },
+        "precondition": {
+          "minLength": 1,
+          "title": "Precondition",
+          "type": "string"
+        },
+        "searched": {
+          "minLength": 1,
+          "title": "Searched",
+          "type": "string"
+        }
+      },
+      "required": [
+        "precondition",
+        "capability",
+        "searched"
+      ],
+      "title": "MissingLink",
+      "type": "object"
+    },
+    "Origin": {
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "minLength": 1,
+          "title": "Run Id",
+          "type": "string"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
+        "stage": {
+          "minLength": 1,
+          "title": "Stage",
+          "type": "string"
+        },
+        "work_unit_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Work Unit Id"
+        }
+      },
+      "required": [
+        "stage",
+        "run_id"
+      ],
+      "title": "Origin",
+      "type": "object"
+    },
+    "SourceRef": {
+      "additionalProperties": false,
+      "description": "증적 묶음 안의 한 구간. 열람한 위치(ESC-19)와 고리의 근거(ESC-16)에 쓴다.",
+      "properties": {
+        "bundle_path": {
+          "title": "Bundle Path",
+          "type": "string"
+        },
+        "line_end": {
+          "minimum": 1,
+          "title": "Line End",
+          "type": "integer"
+        },
+        "line_start": {
+          "minimum": 1,
+          "title": "Line Start",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bundle_path",
+        "line_start",
+        "line_end"
+      ],
+      "title": "SourceRef",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "EVD-05.",
+  "properties": {
+    "assumptions": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Assumptions",
+      "type": "array"
+    },
+    "attacker_model": {
+      "items": {
+        "$ref": "#/$defs/AttackerModel"
+      },
+      "minItems": 1,
+      "title": "Attacker Model",
+      "type": "array"
+    },
+    "dynamic_checks": {
+      "items": {
+        "$ref": "#/$defs/DynamicCheck"
+      },
+      "title": "Dynamic Checks",
+      "type": "array"
+    },
+    "entry_surfaces": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/EntrySurface"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Entry Surfaces"
+    },
+    "escalation_attempts": {
+      "items": {
+        "$ref": "#/$defs/EscalationAttempt"
+      },
+      "title": "Escalation Attempts",
+      "type": "array"
+    },
+    "hypothesis": {
+      "minLength": 1,
+      "title": "Hypothesis",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^C-\\d{6}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "impact": {
+      "$ref": "#/$defs/Graded_Impact_"
+    },
+    "likelihood": {
+      "$ref": "#/$defs/Graded_Likelihood_"
+    },
+    "links": {
+      "items": {
+        "$ref": "#/$defs/ChainLink"
+      },
+      "minItems": 1,
+      "title": "Links",
+      "type": "array"
+    },
+    "missing_links": {
+      "items": {
+        "$ref": "#/$defs/MissingLink"
+      },
+      "title": "Missing Links",
+      "type": "array"
+    },
+    "origin": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Origin"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "repro_draft": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Repro Draft"
+    },
+    "status": {
+      "$ref": "#/$defs/ChainStatus"
+    },
+    "status_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Status Reason"
+    },
+    "updated_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Updated At"
+    }
+  },
+  "required": [
+    "id",
+    "hypothesis",
+    "attacker_model",
+    "links",
+    "likelihood",
+    "impact",
+    "status"
+  ],
+  "title": "Chain",
+  "type": "object"
+}
