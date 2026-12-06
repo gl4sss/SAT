@@ -78,6 +78,7 @@ _VISIBILITY = ("default", "internal", "hidden", "protected")
 
 # 표 하나에서 읽는 항목의 상한. 크기를 속인 파일이 메모리를 다 쓰지 못하게 한다.
 _MAX_ENTRIES = 4_000_000
+_MAX_NOTES = 1_000
 
 
 class ElfKind(StrEnum):
@@ -103,6 +104,7 @@ class Section:
     link: int
     info: int
     entsize: int
+    align: int = 0
 
     @property
     def executable(self) -> bool:
@@ -178,6 +180,13 @@ class PointerReloc:
 
 
 @dataclass(frozen=True, slots=True)
+class Note:
+    owner: str
+    type: int
+    desc: bytes
+
+
+@dataclass(frozen=True, slots=True)
 class ArraySlot:
     """초기화·종료 배열의 칸 하나."""
 
@@ -216,6 +225,7 @@ class ElfInfo:
     data_relocs: int = 0
     other_relocs: int = 0
     arrays: tuple[ArraySlot, ...] = ()
+    notes: tuple[Note, ...] = ()
     has_section_table: bool = False
     stripped: bool = True
     has_debug_info: bool = False
@@ -361,6 +371,7 @@ class _Parser:
         self._ranges: list[Section] = []
         self.arrays: list[ArraySlot] = []
         self.build_id: str | None = None
+        self.notes: dict[int, Note] = {}
         self.modinfo: list[tuple[str, str]] | None = None
         self.has_section_table = False
 
@@ -376,7 +387,7 @@ class _Parser:
             ("정적 심볼", self._static_symbols),
             ("재배치", self._relocations),
             ("초기화·종료 배열", self._arrays),
-            ("빌드 식별자", self._build_id),
+            ("노트", self._all_notes),
             ("모듈 정보", self._modinfo),
         )
         for label, stage in stages:
@@ -409,6 +420,7 @@ class _Parser:
             e_flags=self.e_flags,
             entry=self.entry,
             build_id=self.build_id,
+            notes=tuple(note for _, note in sorted(self.notes.items())),
             soname=strings(dyn[_DT_SONAME]) if _DT_SONAME in dyn else None,
             interpreter=self.d.cstr(interp.offset, interp.offset + interp.filesz) or None
             if interp
@@ -468,15 +480,11 @@ class _Parser:
 
     def _raw_section(self, index: int) -> tuple:
         base = self._shoff + index * self._shentsize
-        if self.is_64:
-            name, sh_type, flags, addr, offset, size, link, info, _, entsize = self.d.unpack(
-                "IIQQQQIIQQ", base
-            )
-        else:
-            name, sh_type, flags, addr, offset, size, link, info, _, entsize = self.d.unpack(
-                "IIIIIIIIII", base
-            )
-        return name, sh_type, flags, addr, offset, size, link, info, entsize
+        fmt = "IIQQQQIIQQ" if self.is_64 else "IIIIIIIIII"
+        name, sh_type, flags, addr, offset, size, link, info, align, entsize = self.d.unpack(
+            fmt, base
+        )
+        return name, sh_type, flags, addr, offset, size, link, info, entsize, align
 
     def _segments(self) -> None:
         if not self._phoff:
@@ -978,25 +986,29 @@ class _Parser:
                     )
 
     def _notes(self, offset: int, size: int, align: int) -> None:
+        """노트 영역 하나를 읽는다. 같은 노트를 섹션과 세그먼트로 두 번 만나도 한 번만 적는다."""
         pad = 8 if align == 8 else 4
         end = min(offset + size, len(self.d.data))
-        while offset + 12 <= end:
+        while offset + 12 <= end and len(self.notes) < _MAX_NOTES:
             namesz, descsz, n_type = self.d.unpack("III", offset)
             name_at = offset + 12
-            desc_at = name_at + (namesz + pad - 1) // pad * pad
+            # 채움은 노트의 처음부터 센 위치에 건다. 8바이트 정렬의 노트에서 둘이 달라진다.
+            desc_at = offset + (12 + namesz + pad - 1) // pad * pad
             if desc_at + descsz > end:
                 return
-            if n_type == _NT_GNU_BUILD_ID and self.d.data[name_at : name_at + 4] == b"GNU\x00":
-                self.build_id = self.d.data[desc_at : desc_at + descsz].hex()
-                return
-            offset = desc_at + (descsz + pad - 1) // pad * pad
+            owner = self.d.data[name_at : name_at + namesz].rstrip(b"\x00")
+            desc = self.d.data[desc_at : desc_at + descsz]
+            self.notes.setdefault(offset, Note(owner.decode("utf-8", "replace"), n_type, desc))
+            if self.build_id is None and n_type == _NT_GNU_BUILD_ID and owner == b"GNU":
+                self.build_id = desc.hex()
+            offset += (desc_at - offset + descsz + pad - 1) // pad * pad
 
-    def _build_id(self) -> None:
+    def _all_notes(self) -> None:
         for section in self.sections:
-            if self.build_id is None and section.type == _SHT_NOTE:
-                self._notes(section.offset, section.size, 4)
+            if section.type == _SHT_NOTE:
+                self._notes(section.offset, section.size, section.align)
         for segment in self.segments:
-            if self.build_id is None and segment.type == _PT_NOTE:
+            if segment.type == _PT_NOTE:
                 self._notes(segment.offset, segment.filesz, segment.align)
 
     def _modinfo(self) -> None:
