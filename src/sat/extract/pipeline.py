@@ -1,7 +1,7 @@
 """코드 추출 단계(S1)의 흐름.
 
-인벤토리를 만들고, 등록된 추출기를 차례로 돌리고, 그 결과를 상태 저장소에 반영한다.
-검토 단위의 ID는 여기서만 정한다.
+인벤토리를 만들고, 대상 바이너리를 정하고, 등록된 추출기를 차례로 돌리고, 그 결과를 상태
+저장소에 반영한다. 검토 단위의 ID는 여기서만 정한다.
 """
 
 from __future__ import annotations
@@ -19,6 +19,8 @@ from sat.extract.base import (
     sha256_file,
 )
 from sat.extract.inventory import InventorySummary, load_entries, run_inventory
+from sat.extract.policy import sync_policy
+from sat.extract.targets import select_targets
 from sat.models.records import ReviewUnit
 from sat.orchestrator import stages
 from sat.project import EVIDENCE_DIR, Project
@@ -33,15 +35,13 @@ class ExtractionSummary:
     notes: list[str] = field(default_factory=list)
     requests_created: list[str] = field(default_factory=list)
     unclassified_files: int = 0
+    binaries: int = 0
     stage: str = "S1"
 
 
 # 추출기 이름 → 사람이 읽을 설명. 진행 상황을 알릴 때 쓴다.
 EXTRACTOR_LABELS = {
-    "android-config": "매니페스트와 설정을 푼다",
-    "dex": "DEX를 jadx로 디컴파일한다. 큰 앱은 여러 분이 걸린다",
-    "native": "네이티브 라이브러리를 IDA로 디컴파일한다. 라이브러리마다 여러 분이 걸릴 수 있다",
-    "leftover": "남은 파일을 분류한다",
+    "native": "대상 바이너리를 IDA로 디컴파일한다. 바이너리마다 여러 분이 걸릴 수 있다",
 }
 Progress = Callable[[str], None]
 
@@ -51,28 +51,16 @@ def _silent(_: str) -> None:
 
 
 # 추출기가 만드는 요청의 중복 방지 키 접두사. 추출을 다시 돌릴 때 대기 중인 요청과 맞춘다.
-EXTRACTOR_REQUEST_PREFIXES = (
-    "tool:",
-    "native-scope:",
-    "restore:",
-    "packer:",
-    "data-files:",
-)
+EXTRACTOR_REQUEST_PREFIXES = ("tool:", "native-scope:")
+# 대상을 정하는 단계가 만드는 요청. 이 단계는 추출기를 바꾸어 돌려도 늘 돈다.
+TARGET_REQUEST_PREFIXES = ("packer:", "unsupported:")
 
 
 def default_extractors() -> list[Extractor]:
     # 순서가 결과에 영향을 주지 않도록, 추출기는 서로 다른 파일을 맡는다.
-    from sat.extract.android_config import AndroidConfigExtractor
-    from sat.extract.detect import LeftoverExtractor
-    from sat.extract.dex import DexExtractor
     from sat.extract.native import NativeExtractor
 
-    return [
-        AndroidConfigExtractor(),
-        DexExtractor(),
-        NativeExtractor(),
-        LeftoverExtractor(),
-    ]
+    return [NativeExtractor()]
 
 
 def _decisions(project: Project) -> dict[str, str]:
@@ -228,16 +216,33 @@ def run_extraction(
     inventory, skipped = run_inventory(project)
     progress(f"파일 {inventory.files:,}개를 목록에 넣었다")
     summary = ExtractionSummary(inventory=inventory, skipped=skipped)
+    before_requests = {r.id for r in project.requests.history()}
+    decisions = _decisions(project)
+    summary.notes += [f"[제보 범위 문서] {note}" for note in sync_policy(project)]
+    progress("대상 바이너리를 정한다")
+    targets = select_targets(project, decisions)
+    summary.binaries = targets.binaries
+    summary.notes += [f"[대상] {note}" for note in targets.notes]
+    emitted: set[str] = set()
+    with project.store.transaction():
+        for draft in targets.requests:
+            emitted.add(draft.dedupe_key)
+            project.requests.create(
+                type=draft.type,
+                reason=draft.reason,
+                todo=draft.todo,
+                options=draft.options,
+                error_text=draft.error_text,
+                dedupe_key=draft.dedupe_key,
+            )
     ctx = ExtractContext(
         project_dir=project.directory,
         evidence_dir=project.directory / EVIDENCE_DIR,
         config=project.config,
-        decisions=_decisions(project),
+        decisions=decisions,
         progress=progress,
     )
-    before_requests = {r.id for r in project.requests.history()}
     total_added = 0
-    emitted: set[str] = set()
     sync_requests = extractors is None
     for extractor in extractors if extractors is not None else default_extractors():
         files = extractor.select(load_entries(project))
@@ -260,10 +265,11 @@ def run_extraction(
         summary.units_added[extractor.name] = added
         summary.notes += [f"[{extractor.name}] {note}" for note in result.notes]
         total_added += added
-    if sync_requests:
-        # 추출기가 이번에 다시 내지 않은 요청은 사정이 없어진 것이므로 거둔다.
+    prefixes = TARGET_REQUEST_PREFIXES + (EXTRACTOR_REQUEST_PREFIXES if sync_requests else ())
+    if prefixes:
+        # 이번에 다시 내지 않은 요청은 사정이 없어진 것이므로 거둔다.
         for key, request_id in sorted(project.requests.pending_keys().items()):
-            if key.startswith(EXTRACTOR_REQUEST_PREFIXES) and key not in emitted:
+            if key.startswith(prefixes) and key not in emitted:
                 project.requests.withdraw(request_id)
                 summary.notes.append(f"요청 {request_id}을 거두었다 (사정이 없어짐)")
     if analyze:

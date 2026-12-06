@@ -16,6 +16,7 @@ from typing import Any
 
 from sat.models.records import (
     Assessment,
+    Binary,
     Chain,
     ExclusionReason,
     Finding,
@@ -24,7 +25,7 @@ from sat.models.records import (
     Scope,
 )
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _DDL_CALL_EDGES = """
 CREATE TABLE IF NOT EXISTS call_edges (
@@ -50,8 +51,17 @@ CREATE TABLE IF NOT EXISTS escalations (
 );
 CREATE INDEX IF NOT EXISTS escalations_work_unit ON escalations (work_unit_id);
 """
+_DDL_BINARIES = """
+CREATE TABLE IF NOT EXISTS binaries (
+    binary_id      TEXT PRIMARY KEY,
+    container_path TEXT NOT NULL UNIQUE,
+    sha256         TEXT NOT NULL,
+    data           TEXT NOT NULL,
+    created_at     TEXT NOT NULL
+);
+"""
 # 판본을 하나 올릴 때 실행할 것. 판본 N의 저장소는 N번째부터 차례로 적용한다.
-_UPGRADES = {1: _DDL_CALL_EDGES, 2: _DDL_ESCALATE}
+_UPGRADES = {1: _DDL_CALL_EDGES, 2: _DDL_ESCALATE, 3: _DDL_BINARIES}
 
 _DDL = """
 CREATE TABLE meta (
@@ -351,6 +361,14 @@ class Store:
             if cur.rowcount != 1:
                 raise StoreError(f"인벤토리에 없는 파일이다: {container_path}")
 
+    def clear_file_scope(self, container_path: str) -> None:
+        """분류를 비운다. 빼 두었던 파일이 다시 대상이 되었을 때 쓴다."""
+        with self.transaction():
+            self.execute(
+                "UPDATE files SET scope = NULL, reason = NULL WHERE container_path = ?",
+                [container_path],
+            )
+
     def list_files(self, *, unclassified_only: bool = False) -> list[sqlite3.Row]:
         sql = "SELECT * FROM files"
         if unclassified_only:
@@ -363,6 +381,36 @@ class Store:
             "SUM(size) AS bytes FROM files GROUP BY 1, 2 ORDER BY 1, 2"
         )
 
+    # ------------------------------------------------------------ 대상 바이너리 (TGT-04)
+
+    def save_binary(self, binary: Binary) -> None:
+        with self.transaction():
+            self.execute(
+                "INSERT INTO binaries (binary_id, container_path, sha256, data, created_at) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT (binary_id) DO UPDATE SET "
+                "container_path = excluded.container_path, sha256 = excluded.sha256, "
+                "data = excluded.data",
+                [
+                    binary.id,
+                    binary.container_path,
+                    binary.sha256,
+                    binary.model_dump_json(),
+                    self.now(),
+                ],
+            )
+
+    def list_binaries(self) -> list[Binary]:
+        rows = self.query("SELECT data FROM binaries ORDER BY binary_id")
+        return [Binary.model_validate_json(row["data"]) for row in rows]
+
+    def get_binary(self, binary_id: str) -> Binary | None:
+        data = self.scalar("SELECT data FROM binaries WHERE binary_id = ?", [binary_id])
+        return None if data is None else Binary.model_validate_json(data)
+
+    def delete_binary(self, binary_id: str) -> None:
+        with self.transaction():
+            self.execute("DELETE FROM binaries WHERE binary_id = ?", [binary_id])
+
     # ------------------------------------------------------------ 산출물 (EXT-10)
 
     def record_artifact(self, bundle_path: str, sha256: str, tool: str, tool_version: str) -> None:
@@ -374,6 +422,11 @@ class Store:
                 "tool_version = excluded.tool_version",
                 [bundle_path, sha256, tool, tool_version, self.now()],
             )
+
+    def forget_artifact(self, bundle_path: str) -> None:
+        """증적 묶음에서 치운 산출물의 기록을 지운다."""
+        with self.transaction():
+            self.execute("DELETE FROM artifacts WHERE bundle_path = ?", [bundle_path])
 
     def list_artifacts(self) -> list[sqlite3.Row]:
         return self.query("SELECT * FROM artifacts ORDER BY bundle_path")

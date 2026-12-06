@@ -162,10 +162,11 @@ class ElfBuilder:
         flags: int = 4,
         vaddr: int | None = None,
         align: int = 4,
+        memsz: int | None = None,
     ) -> None:
         assert len(self.segments) < self._reserved
         self.segments.append(
-            (p_type, flags, offset, offset if vaddr is None else vaddr, size, align)
+            (p_type, flags, offset, offset if vaddr is None else vaddr, size, align, memsz)
         )
 
     def dynamic(self, entries: list[tuple[int, int]]) -> _Section:
@@ -196,7 +197,9 @@ class ElfBuilder:
                 pieces = [(4, 0, start), (5, start, end - start), (6, end, len(body) - end)]
             else:
                 pieces = [(4, 0, len(body))]
-            loads = [(PT_LOAD, flags, at, at, size, 0x1000) for flags, at, size in pieces if size]
+            loads = [
+                (PT_LOAD, flags, at, at, size, 0x1000, None) for flags, at, size in pieces if size
+            ]
             segments[:0] = loads
             assert len(segments) <= self._reserved
         names = bytearray(b"\x00")
@@ -231,12 +234,13 @@ class ElfBuilder:
                         ref(s.link), ref(s.info), 4, s.entsize,
                     )  # fmt: skip
         phoff = self.ehsize if segments else 0
-        for number, (p_type, flags, offset, vaddr, size, align) in enumerate(segments):
+        for number, (p_type, flags, offset, vaddr, size, align, memsz) in enumerate(segments):
             at = self.ehsize + number * self.phentsize
+            mem = size if memsz is None else memsz
             if self.bits == 64:
-                raw = self.pack("IIQQQQQQ", p_type, flags, offset, vaddr, vaddr, size, size, align)
+                raw = self.pack("IIQQQQQQ", p_type, flags, offset, vaddr, vaddr, size, mem, align)
             else:
-                raw = self.pack("IIIIIIII", p_type, offset, vaddr, vaddr, size, size, flags, align)
+                raw = self.pack("IIIIIIII", p_type, offset, vaddr, vaddr, size, mem, flags, align)
             body[at : at + self.phentsize] = raw
         ident = b"\x7fELF" + bytes([2 if self.bits == 64 else 1, 2 if self.big else 1, 1, 0])
         head = ident + b"\x00" * 8 + self.pack("HHI", self.e_type, self.machine, 1)
@@ -281,10 +285,11 @@ def shared_object(
     extra_dynamic: tuple[tuple[int, int], ...] = (),
     hash_style: str = "sysv",
     static_symbols: bool = True,
+    code: bytes = b"\x00" * 64,
 ) -> ElfBuilder:
     """동적 심볼과 코드, 데이터 섹션이 든 공유 객체의 뼈대. `.dynamic`은 부르는 쪽이 닫는다."""
     b = ElfBuilder(machine=machine, bits=bits, big=big, e_type=ET_DYN)
-    text = b.add(".text", SHT_PROGBITS, b"\x00" * 64, flags=SHF_ALLOC | SHF_EXEC)
+    text = b.add(".text", SHT_PROGBITS, code, flags=SHF_ALLOC | SHF_EXEC)
     b.add(".data", SHT_PROGBITS, b"\x00" * 64, flags=SHF_ALLOC | SHF_WRITE)
     names = [*imports, *exports, *needed, *([soname] if soname else []), "/opt/lib"]
     at = b.strtab(".dynstr", names, flags=SHF_ALLOC)

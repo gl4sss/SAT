@@ -32,7 +32,8 @@ RAW_DIR = "raw"
 EXTRACTED_DIR = "extracted"
 CACHE_DIR = ".cache"
 
-# 대상 안의 경로에서 컨테이너 경계를 나타내는 구분자. 예: base.apk!/classes.dex
+# 입력 안의 경로에서 컨테이너 경계를 나타내는 구분자. 직접 등록한 파일은 `이름!/이름`이고,
+# 압축 파일 안의 파일은 `base.apk!/lib/arm64-v8a/libfoo.so`의 꼴이다.
 CONTAINER_SEP = "!/"
 
 
@@ -46,6 +47,8 @@ class FileEntry:
     file_type: FileType
     size: int
     scope: str | None = None
+    # 대상 바이너리로 정해진 파일이면 그 ID이다 (TGT-04).
+    binary_id: str | None = None
 
     @property
     def target(self) -> str:

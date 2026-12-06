@@ -2,31 +2,24 @@
 
 from __future__ import annotations
 
-import io
 import json
-import zipfile
 
 import pytest
 
 from helpers import make_elf
 from sat.config import CONFIG_FILENAME
 from sat.extract import native
-from sat.extract.base import ExtractContext, FileEntry
-from sat.extract.elf import ElfInfo, jni_class, read_elf
+from sat.extract.base import FileEntry
+from sat.extract.elf import jni_class, read_elf
 from sat.extract.filetypes import FileType
 from sat.extract.inventory import add_target
 from sat.extract.native import (
-    CLASS_IL2CPP,
     CLASS_OWN,
-    CLASS_THIRD_PARTY,
     LIBRARIES_JSON,
     Library,
     NativeExtractor,
     build_native_units,
-    choose_abi,
-    classify,
     scope_digest,
-    split_lib_path,
 )
 from sat.extract.pipeline import run_extraction
 from sat.extract.sandbox import NO_NETWORK_PROFILE, network_block_available, no_network
@@ -41,31 +34,16 @@ from sat.project import create_project, open_project
 from sat.userreq.requests import OPTION_PROCEED
 
 
-def entry(inner: str, sha: str = "a" * 64, size: int = 100) -> FileEntry:
-    return FileEntry(
-        container_path=f"app.apk!/{inner}",
-        bundle_path=f"raw/app.apk/{inner}",
+def library(name: str, sha: str = "a" * 64) -> Library:
+    entry = FileEntry(
+        container_path=f"{name}!/{name}",
+        bundle_path=f"raw/{name}/{name}",
         sha256=sha,
         file_type=FileType.ELF,
-        size=size,
+        size=100,
+        binary_id="B-000001",
     )
-
-
-def library(name: str, jni: tuple[str, ...] = (), abi: str = "arm64-v8a") -> Library:
-    """`jni`는 이 라이브러리가 네이티브 메서드를 구현하는 Java 클래스들이다."""
-    exports = tuple("Java_" + cls.replace("_", "_1").replace(".", "_") + "_run" for cls in jni)
-    return Library(
-        entry=entry(f"lib/{abi}/{name}"),
-        name=name,
-        abi=abi,
-        info=ElfInfo("arm64-v8a", True, exports),
-    )
-
-
-@pytest.fixture
-def ctx(tmp_path):
-    with create_project(tmp_path, "demo") as project:
-        yield ExtractContext(project.directory, project.directory / "evidence", project.config)
+    return Library(entry=entry, name=name)
 
 
 # ---------------------------------------------------------------- ELF 읽기
@@ -101,30 +79,7 @@ def test_non_elf_is_not_read(tmp_path):
     assert read_elf(path) is None
 
 
-# ---------------------------------------------------------------- ABI 선택 (EXT-08)
-
-
-def test_lib_path_is_split_into_abi_and_name():
-    assert split_lib_path("lib/arm64-v8a/libgame.so") == ("arm64-v8a", "libgame.so")
-    assert split_lib_path("assets/bin/libextra.so") == ("", "libextra.so")
-
-
-def test_one_representative_abi_is_kept_per_library():
-    libs = [
-        library("libgame.so", abi="armeabi-v7a"),
-        library("libgame.so", abi="arm64-v8a"),
-        library("libgame.so", abi="x86_64"),
-        library("libonly32.so", abi="armeabi-v7a"),
-    ]
-    chosen = {lib.name: lib for lib in choose_abi(libs, "arm64-v8a")}
-    assert chosen["libgame.so"].abi == "arm64-v8a"
-    assert len(chosen["libgame.so"].duplicates) == 2
-    # 특정 ABI에만 있는 라이브러리는 그대로 검토 대상이다.
-    assert chosen["libonly32.so"].abi == "armeabi-v7a"
-    assert chosen["libonly32.so"].duplicates == []
-
-
-# ---------------------------------------------------------------- 분류 (SCP-01, SCP-02, SCP-13)
+# ---------------------------------------------------------------- 서드파티 목록 (SCP-13)
 
 
 def test_default_lists_load():
@@ -144,37 +99,10 @@ def test_longest_package_prefix_wins():
     assert match_package("com.example.X", prefixes) is None
 
 
-def test_unlisted_library_is_own_code(ctx):
-    """SCP-02: 판별할 수 없으면 자체 코드로 본다."""
-    lib = library("libgame.so", ("com.example.game.Native",))
-    classify(lib, ctx)
-    assert lib.klass == CLASS_OWN
-
-
-def test_library_whose_jni_classes_are_all_third_party_is_third_party(ctx):
-    lib = library("libsigner.so", ("com.adjust.sdk.sig.NativeLibHelper",))
-    classify(lib, ctx)
-    assert lib.klass == CLASS_THIRD_PARTY
-    assert "Adjust" in lib.evidence and "com.adjust.sdk.sig.NativeLibHelper" in lib.evidence
-
-
-def test_mixed_jni_classes_stay_own_code(ctx):
-    lib = library("libmixed.so", ("com.adjust.sdk.X", "com.example.game.Native"))
-    classify(lib, ctx)
-    assert lib.klass == CLASS_OWN
-
-
-def test_il2cpp_body_is_set_aside(ctx):
-    lib = library("libil2cpp.so")
-    classify(lib, ctx)
-    assert lib.klass == CLASS_IL2CPP
-
-
-def test_scope_digest_changes_with_the_classification():
-    a, b = library("libgame.so"), library("libgame.so")
-    b.klass = CLASS_THIRD_PARTY
-    assert scope_digest([a]) == scope_digest([library("libgame.so")])
-    assert scope_digest([a]) != scope_digest([b])
+def test_scope_digest_changes_with_the_targets():
+    assert scope_digest([library("libgame.so")]) == scope_digest([library("libgame.so")])
+    assert scope_digest([library("libgame.so")]) != scope_digest([library("libgame.so", "b" * 64)])
+    assert scope_digest([library("libgame.so")]) != scope_digest([library("libother.so")])
 
 
 # ---------------------------------------------------------------- 단위 만들기 (EXT-05, EVD-03)
@@ -260,60 +188,59 @@ def test_tools_are_wrapped_in_a_no_network_sandbox():
 # ---------------------------------------------------------------- 사용자 확인 (REQ-07)
 
 
-def make_apk() -> bytes:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as zf:
-        game = make_elf(["Java_com_example_game_Native_run"])
-        zf.writestr("lib/arm64-v8a/libgame.so", game)
-        game32 = make_elf(["Java_com_example_game_Native_run"], 0x28)
-        zf.writestr("lib/armeabi-v7a/libgame.so", game32)
-        zf.writestr("lib/arm64-v8a/libunity.so", make_elf(["UnityMain"]))
-        zf.writestr("lib/arm64-v8a/libsdk.so", make_elf(["Java_com_google_firebase_X_y"]))
-    return buffer.getvalue()
+def register(project, tmp_path, name: str = "libgame.so") -> None:
+    source = tmp_path / name
+    source.write_bytes(make_elf(["Java_com_example_game_Native_run"]))
+    add_target(project, source)
 
 
 def scopes(project) -> dict[str, tuple[str | None, str | None]]:
     return {r["container_path"]: (r["scope"], r["reason"]) for r in project.store.list_files()}
 
 
-def test_nothing_is_decompiled_before_the_user_confirms_the_scope(tmp_path):
-    source = tmp_path / "app.apk"
-    source.write_bytes(make_apk())
+def test_nothing_is_decompiled_before_the_user_confirms(tmp_path):
+    """EXT-27: 디컴파일하기 전에 대상의 목록을 보이고 진행 확인을 받는다."""
     with create_project(tmp_path / "projects", "demo") as project:
-        add_target(project, source)
+        register(project, tmp_path)
         summary = run_extraction(project, [NativeExtractor()])
 
         (request,) = project.requests.pending()
         assert summary.requests_created == [request.id]
         assert request.type is RequestType.DECISION and request.blocking
-        assert "libgame.so" in request.reason and "자체 코드" in request.reason
+        assert "B-000001 libgame.so" in request.reason
+        assert "arm64 64비트" in request.reason
         assert summary.units_added == {"native": 0}
+        # 확인 전에는 분류하지 않는다. 분류되지 않은 파일이 있으면 G1이 열리지 않는다.
+        assert scopes(project)["libgame.so!/libgame.so"][0] is None
 
-        state = scopes(project)
-        assert state["app.apk!/lib/arm64-v8a/libgame.so"][0] is None  # 확인 전에는 분류하지 않는다
-        assert state["app.apk!/lib/armeabi-v7a/libgame.so"][0] == Scope.EXCLUDED
-        assert "ABI 중복" in state["app.apk!/lib/armeabi-v7a/libgame.so"][1]
-        assert "Unity 엔진" in state["app.apk!/lib/arm64-v8a/libunity.so"][1]
-        assert "JNI 클래스" in state["app.apk!/lib/arm64-v8a/libsdk.so"][1]
-
-        listing = json.loads((project.directory / "evidence" / LIBRARIES_JSON).read_text())
-        assert {lib["name"]: lib["class"] for lib in listing} == {
-            "libgame.so": CLASS_OWN,
-            "libsdk.so": CLASS_THIRD_PARTY,
-            "libunity.so": CLASS_THIRD_PARTY,
-        }
+        (listed,) = json.loads((project.directory / "evidence" / LIBRARIES_JSON).read_text())
+        assert (listed["name"], listed["class"], listed["binary_id"]) == (
+            "libgame.so",
+            CLASS_OWN,
+            "B-000001",
+        )
+        assert listed["jni_classes"] == ["com.example.game.Native"]
 
         # 다시 실행해도 같은 요청이 쌓이지 않는다.
         run_extraction(project, [NativeExtractor()])
         assert len(project.requests.pending()) == 1
 
 
+def test_files_that_are_not_targets_are_not_decompiled(tmp_path):
+    with create_project(tmp_path / "projects", "demo") as project:
+        source = tmp_path / "notes.txt"
+        source.write_text("plain words\n")
+        add_target(project, source)
+        summary = run_extraction(project, [NativeExtractor()])
+        assert project.requests.pending() == []
+        assert summary.units_added == {}
+        assert scopes(project)["notes.txt!/notes.txt"][0] == Scope.EXCLUDED
+
+
 def test_missing_ida_becomes_a_tool_request_after_confirmation(tmp_path):
-    source = tmp_path / "app.apk"
-    source.write_bytes(make_apk())
     root = tmp_path / "projects"
     with create_project(root, "demo") as project:
-        add_target(project, source)
+        register(project, tmp_path)
         run_extraction(project, [NativeExtractor()])
         (request,) = project.requests.pending()
         project.requests.respond(request.id, OPTION_PROCEED)
@@ -327,18 +254,4 @@ def test_missing_ida_becomes_a_tool_request_after_confirmation(tmp_path):
         assert request.type is RequestType.TOOL
         assert "IDA" in request.reason
         assert summary.units_added == {"native": 0}
-        assert scopes(project)["app.apk!/lib/arm64-v8a/libgame.so"][0] is None
-
-
-def test_line_counter_reads_only_what_was_added(tmp_path):
-    """내보낸 함수 수로 진행을 알린다. 커지는 파일을 거듭 처음부터 읽지 않는다."""
-    from sat.extract.native import _LineCounter
-
-    path = tmp_path / "export.jsonl"
-    counter = _LineCounter(path)
-    assert counter.count() == 0  # 아직 파일이 없다
-    path.write_text("header\none\n")
-    assert counter.count() == 2
-    with open(path, "a") as handle:
-        handle.write("two\nthree\npartial")
-    assert counter.count() == 4 and counter.offset == path.stat().st_size
+        assert scopes(project)["libgame.so!/libgame.so"][0] is None

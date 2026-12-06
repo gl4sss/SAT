@@ -34,6 +34,7 @@ def test_new_creates_a_self_contained_project_directory(tmp_path):
     assert sorted(p.name for p in project.iterdir() if not p.name.startswith(sidecar)) == [
         "evidence",
         "input",
+        "policy",
         "sat.toml",
         STATE_FILENAME,
     ]

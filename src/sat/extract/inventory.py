@@ -1,7 +1,11 @@
-"""입력 수용과 파일 인벤토리 (EXT-01, EXT-02, EXT-03, EXT-10, EXT-11, NFR-03).
+"""입력 수용과 파일 인벤토리 (TGT-01, EXT-02, EXT-03, EXT-10, EXT-11, NFR-03).
 
 대상 파일은 신뢰하지 않는 데이터로 다룬다. 풀기만 하고 실행하지 않으며,
 네트워크에 접근하지 않는다.
+
+입력은 사용자가 하나씩 등록한 파일이다. ELF는 대상 후보로 남기고(대상을 정하는 일은
+`targets.py`가 한다), 나머지는 `대상이 아닌 파일`로 분류한다. 압축 파일은 풀어서 안의 파일을
+하나씩 분류한다. 폴더 입력(TGT-03)은 아직 받지 않는다.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from sat.extract.base import (
     make_read_only,
     sha256_file,
 )
-from sat.extract.filetypes import NON_CODE_TYPES, FileType, detect
+from sat.extract.filetypes import TARGET_TYPES, FileType, detect
 from sat.models.records import Scope
 from sat.project import EVIDENCE_DIR, INPUT_DIR, META_TARGETS, Project
 
@@ -33,6 +37,7 @@ MAX_TOTAL_BYTES = 8 * 1024**3
 MAX_RATIO = 2000
 
 _SIGNATURE_SUFFIXES = (".RSA", ".DSA", ".EC", ".SF", ".MF")
+REASON_NOT_A_TARGET = "대상이 아닌 파일"
 
 
 @dataclass(frozen=True)
@@ -50,6 +55,10 @@ class InventorySummary:
 def add_target(project: Project, source: Path) -> dict:
     """대상 파일을 프로젝트의 input 폴더로 복사하고 해시를 기록한다."""
     source = Path(source)
+    if source.is_dir():
+        raise ExtractionError(
+            f"폴더는 아직 입력으로 받지 않는다: {source}. 검토할 파일을 하나씩 등록한다."
+        )
     if not source.is_file():
         raise ExtractionError(f"파일을 찾을 수 없다: {source}")
     name = source.name
@@ -61,7 +70,7 @@ def add_target(project: Project, source: Path) -> dict:
                 return target
             raise ExtractionError(
                 f"같은 이름의 다른 파일이 이미 등록되어 있다: {name}. "
-                "새 버전의 앱은 새 프로젝트로 만든다."
+                "새 버전의 대상은 새 프로젝트로 만들고, 다른 파일이면 이름을 바꾸어 등록한다."
             )
     destination = project.directory / INPUT_DIR / name
     shutil.copyfile(source, destination)
@@ -82,6 +91,8 @@ class _Budget:
         self.total = 0
         # 압축 파일 안의 이름과 다른 이름으로 풀어 둔 파일의 수.
         self.renamed = 0
+        # 풀지 못한 압축 파일 → 사유. 안을 보지 못했으므로 `대상이 아닌 파일`로 적지 않는다.
+        self.unopened: dict[str, str] = {}
 
     def take(self, size: int) -> None:
         self.entries += 1
@@ -208,6 +219,7 @@ def _unpack(
         zf = zipfile.ZipFile(archive)
     except zipfile.BadZipFile as exc:
         skipped.append(f"{container_path}: 압축을 풀 수 없다 ({exc})")
+        budget.unopened[container_path] = "압축을 풀 수 없어 안을 보지 못했다"
         return
     with zf:
         infos = sorted((i for i in zf.infolist() if not i.is_dir()), key=lambda i: i.filename)
@@ -274,6 +286,7 @@ def _record(
     if file_type is FileType.ZIP:
         if depth >= MAX_DEPTH:
             skipped.append(f"{container_path}: 중첩이 상한({MAX_DEPTH})을 넘어 풀지 않았다")
+            budget.unopened[container_path] = f"중첩이 상한({MAX_DEPTH})을 넘어 풀지 않았다"
             return
         # 중첩된 압축 파일은 옆의 `<이름>.d` 폴더에 푼다.
         nested_dir = path.with_name(path.name + ".d")
@@ -292,16 +305,20 @@ def _record(
 # ---------------------------------------------------------------- 인벤토리
 
 
-def _baseline_scope(entry: FileEntry) -> tuple[Scope, str] | None:
-    """형식만으로 코드가 아님이 분명한 파일의 분류. 나머지는 추출기가 정한다."""
-    if entry.file_type in NON_CODE_TYPES:
-        return Scope.EXCLUDED, f"코드가 아닌 파일 ({entry.file_type})"
+def _baseline_scope(entry: FileEntry, unopened: dict[str, str]) -> tuple[Scope, str] | None:
+    """대상 후보가 아닌 파일의 분류 (EXT-03). ELF와 아카이브는 대상을 정할 때 분류한다."""
+    if entry.file_type in TARGET_TYPES:
+        return None
+    if entry.container_path in unopened:
+        return Scope.UNREVIEWABLE, unopened[entry.container_path]
+    if entry.file_type is FileType.ZIP:
+        return Scope.EXCLUDED, "압축 파일. 안의 파일을 따로 분류함"
     inner = entry.inner_path
     if inner.startswith("META-INF/") and inner.upper().endswith(_SIGNATURE_SUFFIXES):
-        return Scope.EXCLUDED, "서명 파일"
-    if entry.file_type is FileType.ZIP and CONTAINER_SEP in entry.container_path:
-        return Scope.EXCLUDED, "압축 파일. 안의 파일을 따로 분류함"
-    return None
+        return Scope.EXCLUDED, f"{REASON_NOT_A_TARGET} (서명 파일)"
+    if entry.file_type is FileType.DEX:
+        return Scope.EXCLUDED, f"{REASON_NOT_A_TARGET} (dex). 호출자 문맥으로만 쓴다"
+    return Scope.EXCLUDED, f"{REASON_NOT_A_TARGET} ({entry.file_type})"
 
 
 def run_inventory(project: Project) -> tuple[InventorySummary, list[str]]:
@@ -341,7 +358,7 @@ def run_inventory(project: Project) -> tuple[InventorySummary, list[str]]:
                 },
             )
         else:
-            # 압축 파일이 아닌 입력(사용자가 공급한 DEX 등)은 그대로 한 파일로 다룬다.
+            # 압축 파일이 아닌 입력(직접 등록한 ELF 따위)은 그대로 한 파일로 다룬다.
             destination = evidence / bundle_prefix / target["name"]
             destination.parent.mkdir(parents=True, exist_ok=True)
             if destination.exists():
@@ -371,8 +388,8 @@ def run_inventory(project: Project) -> tuple[InventorySummary, list[str]]:
                 entry.size,
             )
             changed += int(is_new)
-            baseline = _baseline_scope(entry)
-            if is_new and baseline is not None:
+            baseline = _baseline_scope(entry, budget.unopened)
+            if baseline is not None and (is_new or _unclassified(project, entry)):
                 project.store.set_file_scope(entry.container_path, *baseline)
         project.store.log_event(
             "inventory",
@@ -386,7 +403,15 @@ def run_inventory(project: Project) -> tuple[InventorySummary, list[str]]:
     return InventorySummary(len(found), changed, dict(sorted(by_type.items())), renamed), skipped
 
 
+def _unclassified(project: Project, entry: FileEntry) -> bool:
+    scope = project.store.scalar(
+        "SELECT scope FROM files WHERE container_path = ?", [entry.container_path]
+    )
+    return scope is None
+
+
 def load_entries(project: Project) -> list[FileEntry]:
+    binaries = {b.container_path: b.id for b in project.store.list_binaries()}
     return [
         FileEntry(
             container_path=row["container_path"],
@@ -395,6 +420,7 @@ def load_entries(project: Project) -> list[FileEntry]:
             file_type=FileType(row["file_type"]),
             size=row["size"],
             scope=row["scope"],
+            binary_id=binaries.get(row["container_path"]),
         )
         for row in project.store.list_files()
     ]

@@ -1,13 +1,13 @@
-"""네이티브 라이브러리 추출 (EXT-05, EXT-08, EVD-03).
+"""대상 바이너리의 추출 (EXT-05, EXT-27, EVD-03).
 
 IDA를 화면 없이(idalib) 네트워크가 차단된 상태로 실행해, 함수마다 의사코드와 가상 주소,
-파일 오프셋, 크기를 얻는다. 디컴파일에는 시간이 오래 걸리므로 어떤 라이브러리를 대상으로
-할지는 사용자 확인을 받고, 라이브러리 단위로 결과를 보관해 이어서 처리한다.
+파일 오프셋, 크기를 얻는다. 대상은 `targets.py`가 정한 대상 바이너리뿐이다. 디컴파일에는
+시간이 오래 걸리므로 시작하기 전에 목록을 보이고 사용자의 진행 확인을 받으며, 바이너리
+단위로 결과를 보관해 이어서 처리한다.
 """
 
 from __future__ import annotations
 
-import fnmatch
 import glob
 import hashlib
 import json
@@ -16,10 +16,9 @@ import shutil
 import subprocess
 import sys
 import time
-from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from importlib import resources
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from sat.extract.base import (
     EXTRACTED_DIR,
@@ -32,15 +31,8 @@ from sat.extract.base import (
     write_artifact,
 )
 from sat.extract.elf import ElfInfo, read_elf
-from sat.extract.filetypes import FileType
 from sat.extract.sandbox import network_block_available, no_network
-from sat.extract.thirdparty import (
-    Match,
-    match_native_name,
-    match_package,
-    native_patterns,
-    package_prefixes,
-)
+from sat.extract.targets import describe
 from sat.models.records import (
     CodeKind,
     NativeLocation,
@@ -48,81 +40,38 @@ from sat.models.records import (
     Scope,
     UnitKind,
 )
-from sat.userreq.requests import OPTION_EXEMPT, OPTION_PROCEED, OPTION_RETRY
+from sat.userreq.requests import OPTION_EXEMPT, OPTION_PROCEED, OPTION_RETRY, OPTION_STOP
 
 NATIVE_DIR = f"{EXTRACTED_DIR}/native"
 LIBRARIES_JSON = f"{NATIVE_DIR}/libraries.json"
-OPTION_EDIT_CONFIG = "설정을 고친 뒤 다시 추출"
 
 # 의사코드 파일 하나의 최대 줄 수. 함수 경계에서만 나눈다.
 SHARD_MAX_LINES = 5000
 
+# 바이너리 목록(`libraries.json`)의 분류. 구성요소의 식별은 뒤의 단계가 한다 (SCP-01).
 CLASS_OWN = "자체 코드"
 CLASS_THIRD_PARTY = "서드파티"
-CLASS_IL2CPP = "IL2CPP 본체"
-IL2CPP_LIBRARY = "libil2cpp.so"
 
 
 @dataclass
 class Library:
+    """대상 바이너리 하나."""
+
     entry: FileEntry
     name: str
-    abi: str
     info: ElfInfo | None = None
-    klass: str = CLASS_OWN
-    evidence: str = "서드파티 목록에 없다"
-    duplicates: list[FileEntry] = field(default_factory=list)
 
+    @property
+    def abi(self) -> str:
+        return self.info.machine if self.info is not None else ""
 
-# ---------------------------------------------------------------- 분류
-
-
-def split_lib_path(inner_path: str) -> tuple[str, str]:
-    """`lib/arm64-v8a/libfoo.so` → (`arm64-v8a`, `libfoo.so`). 그 밖의 위치는 ABI를 모른다."""
-    parts = PurePosixPath(inner_path).parts
-    if len(parts) == 3 and parts[0] == "lib":
-        return parts[1], parts[2]
-    return "", PurePosixPath(inner_path).name
-
-
-def choose_abi(libraries: list[Library], preferred: str) -> list[Library]:
-    """EXT-08: 같은 라이브러리가 여러 ABI로 있으면 대표 ABI 하나만 남긴다."""
-    by_name: dict[str, list[Library]] = defaultdict(list)
-    for lib in libraries:
-        by_name[lib.name].append(lib)
-    chosen = []
-    for group in by_name.values():
-        group.sort(key=lambda lib: (lib.abi != preferred, lib.abi, lib.entry.container_path))
-        keep = group[0]
-        keep.duplicates = [lib.entry for lib in group[1:]]
-        chosen.append(keep)
-    return sorted(chosen, key=lambda lib: lib.entry.container_path)
-
-
-def classify(lib: Library, ctx: ExtractContext) -> None:
-    scope = ctx.config.scope
-    if any(fnmatch.fnmatchcase(lib.name, p) for p in scope.own_native):
-        lib.klass, lib.evidence = CLASS_OWN, "사용자 설정(own_native)에 있다"
-        return
-    if lib.name == IL2CPP_LIBRARY:
-        lib.klass = CLASS_IL2CPP
-        lib.evidence = "Unity의 IL2CPP 본체이다. 심볼을 복원한 뒤 따로 추출한다"
-        return
-    patterns = [(p, "사용자 설정(third_party_native)") for p in scope.third_party_native]
-    match: Match | None = match_native_name(lib.name, patterns + native_patterns())
-    if match is None and lib.info is not None and lib.info.jni_classes:
-        # 내보낸 JNI 함수가 모두 알려진 서드파티 패키지의 것이면 그 라이브러리의 일부로 본다.
-        prefixes = [(p, "사용자 설정") for p in scope.third_party_packages] + package_prefixes()
-        matches = [match_package(cls, prefixes) for cls in lib.info.jni_classes]
-        if all(matches):
-            first = lib.info.jni_classes[0]
-            match = Match(matches[0].label, f"JNI 클래스가 모두 서드파티 패키지이다 (예: {first})")
-    if match is not None:
-        lib.klass, lib.evidence = CLASS_THIRD_PARTY, f"{match.label}. {match.evidence}"
+    @property
+    def summary(self) -> str:
+        return describe(self.info) if self.info is not None else "ELF를 읽지 못함"
 
 
 def scope_digest(libraries: list[Library]) -> str:
-    text = "\n".join(f"{lib.name}:{lib.entry.sha256}:{lib.klass}" for lib in libraries)
+    text = "\n".join(f"{lib.entry.container_path}:{lib.entry.sha256}" for lib in libraries)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
@@ -317,46 +266,22 @@ class NativeExtractor:
     name = "native"
 
     def select(self, files: list[FileEntry]) -> list[FileEntry]:
-        return [f for f in files if f.file_type is FileType.ELF]
+        return [f for f in files if f.binary_id is not None]
 
     def run(self, ctx: ExtractContext, files: list[FileEntry]) -> ExtractionResult:
         result = ExtractionResult()
         libraries = []
-        for entry in files:
-            abi, name = split_lib_path(entry.inner_path)
-            libraries.append(Library(entry=entry, name=name, abi=abi))
-        libraries = choose_abi(libraries, ctx.config.scope.representative_abi)
-        for lib in libraries:
-            lib.info = read_elf(ctx.local(lib.entry.bundle_path))
-            classify(lib, ctx)
-            for duplicate in lib.duplicates:
-                result.file_scopes[duplicate.container_path] = (
-                    Scope.EXCLUDED,
-                    f"ABI 중복 (대표 ABI {lib.abi or '없음'}의 {lib.name}을 검토한다)",
-                )
-            if lib.klass == CLASS_THIRD_PARTY:
-                result.file_scopes[lib.entry.container_path] = (
-                    Scope.EXCLUDED,
-                    f"서드파티: {lib.evidence}",
-                )
-
+        for entry in sorted(files, key=lambda f: f.container_path):
+            name = entry.container_path.rsplit("/", 1)[-1]
+            info = read_elf(ctx.local(entry.bundle_path))
+            libraries.append(Library(entry=entry, name=name, info=info))
         self._write_library_list(ctx, libraries, result)
-        own = sorted(
-            (lib for lib in libraries if lib.klass == CLASS_OWN), key=lambda lib: lib.entry.size
-        )
-        counts = defaultdict(int)
-        for lib in libraries:
-            counts[lib.klass] += 1
-        result.notes.append(
-            "네이티브 라이브러리: "
-            + ", ".join(f"{klass} {count}개" for klass, count in sorted(counts.items()))
-        )
-        if not own:
+        if not libraries:
             return result
 
         key = f"native-scope:{scope_digest(libraries)}"
         if ctx.decisions.get(key) != OPTION_PROCEED:
-            result.requests.append(self._scope_request(key, libraries, own))
+            result.requests.append(self._scope_request(key, libraries))
             return result
 
         ida_dir = find_ida_dir(ctx.config.tools.ida_dir)
@@ -370,8 +295,8 @@ class NativeExtractor:
                 RequestDraft(
                     type=RequestType.TOOL,
                     reason=(
-                        f"네이티브 추출을 할 수 없다. {problem}. "
-                        f"라이브러리 {len(own)}개가 막혀 있다."
+                        f"대상 바이너리를 추출할 수 없다. {problem}. "
+                        f"대상 바이너리 {len(libraries)}개가 막혀 있다."
                     ),
                     todo=f"설정의 tools.ida_dir을 확인한 뒤 `{OPTION_RETRY}`를 고른다.",
                     options=[OPTION_RETRY, OPTION_EXEMPT],
@@ -380,27 +305,26 @@ class NativeExtractor:
             )
             return result
 
-        for number, lib in enumerate(own, start=1):
-            ctx.progress(
-                f"네이티브 디컴파일 {number}/{len(own)}: {lib.entry.inner_path} "
-                f"({lib.entry.size:,}바이트)"
-            )
+        ordered = sorted(libraries, key=lambda lib: lib.entry.size)
+        for number, lib in enumerate(ordered, start=1):
+            ctx.progress(f"디컴파일 {number}/{len(ordered)}: {lib.name} ({lib.entry.size:,}바이트)")
             self._extract_library(ctx, ida_dir, lib, result)
         return result
 
     def _write_library_list(
         self, ctx: ExtractContext, libraries: list[Library], result: ExtractionResult
     ) -> None:
-        """SCP-03: 분류 결과와 근거를 목록으로 남긴다."""
+        """대상 바이너리의 목록을 증적 묶음에 남긴다."""
         listing = [
             {
                 "name": lib.name,
+                "binary_id": lib.entry.binary_id,
                 "container_path": lib.entry.container_path,
                 "abi": lib.abi,
                 "size": lib.entry.size,
                 "sha256": lib.entry.sha256,
-                "class": lib.klass,
-                "evidence": lib.evidence,
+                "class": CLASS_OWN,
+                "evidence": "사용자가 직접 등록한 대상이다",
                 "exported_functions": len(lib.info.exported_functions) if lib.info else None,
                 "jni_classes": list(lib.info.jni_classes) if lib.info else [],
                 "registers_natives_dynamically": (
@@ -413,27 +337,28 @@ class NativeExtractor:
         write_artifact(ctx.local(LIBRARIES_JSON), data.encode())
         result.artifacts.append(Artifact(LIBRARIES_JSON, "sat", "native-classifier"))
 
-    def _scope_request(
-        self, key: str, libraries: list[Library], own: list[Library]
-    ) -> RequestDraft:
-        def row(lib: Library) -> str:
-            return f"{lib.name} ({lib.entry.size / 1_048_576:.1f}MB): {lib.klass}. {lib.evidence}"
+    def _scope_request(self, key: str, libraries: list[Library]) -> RequestDraft:
+        """EXT-27: 디컴파일하기 전에 대상의 목록과 크기를 보이고 진행 확인을 받는다."""
 
-        total_mb = sum(lib.entry.size for lib in own) / 1_048_576
+        def row(lib: Library) -> str:
+            return (
+                f"  {lib.entry.binary_id} {lib.name} "
+                f"({lib.entry.size / 1_048_576:.1f}MB): {lib.summary}"
+            )
+
+        total_mb = sum(lib.entry.size for lib in libraries) / 1_048_576
         table = "\n".join(row(lib) for lib in libraries)
         return RequestDraft(
             type=RequestType.DECISION,
             reason=(
-                f"네이티브 라이브러리 {len(libraries)}개를 아래와 같이 분류했다. 자체 코드로 본 "
-                f"{len(own)}개(합계 {total_mb:.1f}MB)를 IDA로 디컴파일하려 한다. "
-                "크기와 난독화 정도에 따라 몇 시간이 걸릴 수 있다.\n" + table
+                f"대상 바이너리 {len(libraries)}개(합계 {total_mb:.1f}MB)를 IDA로 디컴파일하려 "
+                "한다. 크기와 난독화 정도에 따라 몇 시간이 걸릴 수 있다.\n" + table
             ),
             todo=(
-                f"분류가 맞으면 `{OPTION_PROCEED}`을 고른다. 고칠 것이 있으면 프로젝트 설정의 "
-                "scope.third_party_native 또는 scope.own_native에 파일 이름을 적고 "
-                f"`{OPTION_EDIT_CONFIG}`을 고른 뒤 추출을 다시 실행한다."
+                f"목록이 맞으면 `{OPTION_PROCEED}`을 고르고 추출을 다시 실행한다. "
+                f"지금 하지 않으려면 `{OPTION_STOP}`을 고른다."
             ),
-            options=[OPTION_PROCEED, OPTION_EDIT_CONFIG],
+            options=[OPTION_PROCEED, OPTION_STOP],
             dedupe_key=key,
         )
 

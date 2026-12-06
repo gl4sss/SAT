@@ -55,9 +55,10 @@ def add(project, tmp_path, name: str, data: bytes):
         (b"PK\x03\x04rest", "movie.mp4", FileType.ZIP),
         (b"\x03\x00\x08\x00rest", "AndroidManifest.xml", FileType.BINARY_XML),
         (b"\xc6\x1f\xbc\x03\xc1\x03\x19\x1f", "index.android.bundle", FileType.HERMES),
-        (b"\xaf\x1b\xb1\xfa\x1f\x00", "global-metadata.dat", FileType.IL2CPP_METADATA),
+        (b"!<arch>\n", "libfoo.a", FileType.AR),
+        (b"!<thin>\n", "data.bin", FileType.AR),
         (b"\xca\xfe\xba\xbe\x00\x00\x00\x34", "A.class", FileType.JAVA_CLASS),
-        (b"\xca\xfe\xba\xbe\x00\x00\x00\x02", "App", FileType.MACHO),
+        (b"\xca\xfe\xba\xbe\x00\x00\x00\x02", "App", FileType.UNKNOWN),
         (b'{"key": 1}', "settings.dat", FileType.JSON),
         (b"<?xml version='1.0'?><a/>", "x.txt", FileType.XML),
         (b"function f(){return 1}", "app.js", FileType.JAVASCRIPT),
@@ -254,8 +255,8 @@ def test_non_archive_input_is_one_file(project, tmp_path):
     assert entry.file_type is FileType.DEX
 
 
-def test_only_obviously_non_code_files_are_classified_up_front(project, tmp_path):
-    """EXT-03: 형식으로 확정할 수 없는 파일은 분류하지 않은 채로 남긴다."""
+def test_files_that_cannot_be_targets_are_classified_up_front(project, tmp_path):
+    """EXT-03: ELF도 아카이브도 아닌 파일은 `대상이 아닌 파일`이다. 후보는 남겨 둔다."""
     add(
         project,
         tmp_path,
@@ -266,25 +267,50 @@ def test_only_obviously_non_code_files_are_classified_up_front(project, tmp_path
                 "res/a.png": PNG,
                 "META-INF/CERT.RSA": OPAQUE,
                 "assets/blob": OPAQUE,
+                "lib/arm64-v8a/libfoo.so": ELF,
+                "inner.zip": make_zip({"x.txt": b"words"}),
             }
         ),
     )
     run_inventory(project)
-    scopes = {row["container_path"]: row["scope"] for row in project.store.list_files()}
-    assert scopes["app.apk!/res/a.png"] == Scope.EXCLUDED
-    assert scopes["app.apk!/META-INF/CERT.RSA"] == Scope.EXCLUDED
-    assert scopes["app.apk!/classes.dex"] is None
-    assert scopes["app.apk!/assets/blob"] is None  # 알 수 없는 파일을 임의로 제외하지 않는다
+    rows = {r["container_path"]: (r["scope"], r["reason"]) for r in project.store.list_files()}
+    assert rows["app.apk!/res/a.png"] == (Scope.EXCLUDED, "대상이 아닌 파일 (png)")
+    assert rows["app.apk!/META-INF/CERT.RSA"] == (Scope.EXCLUDED, "대상이 아닌 파일 (서명 파일)")
+    assert rows["app.apk!/assets/blob"] == (Scope.EXCLUDED, "대상이 아닌 파일 (unknown)")
+    assert rows["app.apk!/classes.dex"][0] == Scope.EXCLUDED
+    assert "호출자 문맥" in rows["app.apk!/classes.dex"][1]
+    assert rows["app.apk!/inner.zip"] == (Scope.EXCLUDED, "압축 파일. 안의 파일을 따로 분류함")
+    assert rows["app.apk!/inner.zip!/x.txt"][0] == Scope.EXCLUDED
+    assert rows["app.apk!/lib/arm64-v8a/libfoo.so"] == (None, None)  # 대상을 정할 때 분류한다
+
+
+def test_archive_that_could_not_be_opened_is_not_called_a_non_target(project, tmp_path):
+    """안을 보지 못한 압축 파일을 `대상이 아닌 파일`로 적지 않는다."""
+    add(project, tmp_path, "app.apk", make_zip({"broken.zip": b"PK\x03\x04" + b"\x00" * 64}))
+    _, skipped = run_inventory(project)
+    (row,) = project.store.list_files()
+    assert (row["scope"], row["reason"]) == (
+        Scope.UNREVIEWABLE,
+        "압축을 풀 수 없어 안을 보지 못했다",
+    )
+    assert any("broken.zip" in line for line in skipped)
 
 
 def test_unclassified_file_keeps_g1_closed(project, tmp_path):
-    """T1-01 완료 기준."""
-    add(project, tmp_path, "app.apk", make_zip({"assets/blob": OPAQUE}))
+    """대상 후보가 분류되지 않은 채로 있으면 G1이 열리지 않는다."""
+    add(project, tmp_path, "libfoo.so", ELF)
     run_inventory(project)
     project.store.set_meta(stages.META_REVIEW_CONFIRMED, True)
     gate = stages.gate_g1(stages.read_snapshot(project.store))
     assert not gate.open
     assert "분류되지 않은 파일이 1개 있다" in gate.reasons
+
+
+def test_folder_is_not_accepted_yet(project, tmp_path):
+    folder = tmp_path / "firmware"
+    folder.mkdir()
+    with pytest.raises(ExtractionError, match="폴더는 아직"):
+        add_target(project, folder)
 
 
 def test_running_again_keeps_decisions_and_changes_nothing(project, tmp_path):

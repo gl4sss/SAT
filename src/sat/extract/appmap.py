@@ -31,9 +31,7 @@ def detect_runtimes(files: list[dict]) -> list[str]:
     runtimes = []
     if FileType.DEX in types:
         runtimes.append("Android (DEX)")
-    if FileType.MACHO in types:
-        runtimes.append("iOS (Mach-O)")
-    if FileType.IL2CPP_METADATA in types or "libil2cpp.so" in base:
+    if "libil2cpp.so" in base:
         runtimes.append("Unity (IL2CPP)")
     elif any(n.startswith("assets/bin/Data/Managed/") and n.endswith(".dll") for n in names):
         runtimes.append("Unity (Mono)")

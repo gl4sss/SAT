@@ -259,10 +259,13 @@ def tools(name: str, root: RootOption = None) -> None:
 @app.command()
 def add(
     name: str,
-    files: Annotated[list[Path], typer.Argument(help="대상 파일 (APK, split APK 등).")],
+    files: Annotated[list[Path], typer.Argument(help="대상 바이너리 (.so 따위의 ELF 파일).")],
     root: RootOption = None,
 ) -> None:
-    """대상 파일을 프로젝트에 등록한다. 파일은 프로젝트 안으로 복사된다."""
+    """대상 바이너리를 프로젝트에 등록한다. 파일은 프로젝트 안으로 복사된다.
+
+    직접 등록한 ELF 파일은 묻지 않고 대상 바이너리가 된다.
+    """
     try:
         with open_project(projects_root(root), name) as project:
             for file in files:
@@ -271,6 +274,40 @@ def add(
                 typer.echo(f"등록: {record['name']} ({record['size']:,}바이트, sha256 {digest}…)")
     except (ProjectError, ConfigError, ExtractionError, AlreadyRunning) as exc:
         raise _fail(str(exc)) from exc
+
+
+@app.command()
+def targets(name: str, root: RootOption = None) -> None:
+    """대상 바이너리의 목록과 ELF에서 읽은 보호 기법을 보인다."""
+    try:
+        with open_project(projects_root(root), name) as project:
+            binaries = project.store.list_binaries()
+            counts = project.store.get_meta("target_counts", {})
+    except (ProjectError, ConfigError) as exc:
+        raise _fail(str(exc)) from exc
+    if not binaries:
+        typer.echo("대상 바이너리가 없다. `sat add`로 등록하고 `sat extract`를 실행한다.")
+    for binary in binaries:
+        order = "빅 엔디언" if binary.big_endian else "리틀 엔디언"
+        typer.echo(f"{binary.id}  {binary.name}  ({binary.size:,}바이트)")
+        typer.echo(f"  형식: {binary.format}, {binary.machine} {binary.bits}비트 {order}")
+        typer.echo(f"  sha256: {binary.sha256}")
+        typer.echo(f"  빌드 식별자: {binary.build_id or '없음'}")
+        typer.echo(f"  의존 라이브러리: {', '.join(binary.needed) or '없음'}")
+        typer.echo(
+            f"  심볼: {binary.symbol_source} (내보낸 함수 {binary.exported_functions}개, "
+            f"가져온 심볼 {binary.imported_symbols}개)"
+        )
+        typer.echo("  보호 기법:")
+        for item in binary.protections:
+            typer.echo(f"    {item.label}: {item.state}. {item.detail}")
+        for problem in binary.problems:
+            typer.echo(f"  읽다가 막힌 곳: {problem}")
+    left_out = {state: count for state, count in counts.items() if state != "대상"}
+    if left_out:
+        typer.echo("대상이 되지 않은 후보:")
+        for state, count in left_out.items():
+            typer.echo(f"  {state}: {count}개")
 
 
 @app.command()

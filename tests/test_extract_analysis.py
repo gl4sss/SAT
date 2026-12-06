@@ -26,12 +26,6 @@ from sat.extract.callgraph import (
     smali_calls,
 )
 from sat.extract.classify import Classifier, class_of, classify_units
-from sat.extract.detect import (
-    OPTION_EXCLUDE_DATA,
-    LeftoverExtractor,
-    entropy,
-    find_packers,
-)
 from sat.extract.filetypes import FileType
 from sat.extract.inventory import add_target
 from sat.extract.osv import (
@@ -50,7 +44,7 @@ from sat.extract.pipeline import run_extraction
 from sat.models.records import FindingKind, RequestType, Scope
 from sat.project import create_project, open_project
 from sat.store import SCHEMA_VERSION, Store
-from sat.userreq.requests import OPTION_EXEMPT, OPTION_SUPPLIED, WITHDRAWN
+from sat.userreq.requests import OPTION_SUPPLIED, WITHDRAWN
 
 OPAQUE = bytes(range(256)) * 32
 RANDOM = os.urandom(64 * 1024)
@@ -304,7 +298,7 @@ def test_boundary_code_is_brought_back_into_scope(project):
     assert scope_of(project, "U-000002")[1] == "서드파티"
 
 
-# ---------------------------------------------------------------- 남은 파일 (T1-06, T1-08, T1-14)
+# ---------------------------------------------------------------- 앱 지도 (AAA에서 온 것)
 
 
 def make_zip(entries: dict[str, bytes]) -> bytes:
@@ -321,87 +315,8 @@ def add(project, tmp_path, entries: dict[str, bytes]) -> None:
     add_target(project, source)
 
 
-def leftover(project):
-    return run_extraction(project, [LeftoverExtractor()])
-
-
 def file_scopes(project) -> dict[str, tuple]:
     return {r["container_path"]: (r["scope"], r["reason"]) for r in project.store.list_files()}
-
-
-def test_entropy_tells_random_bytes_from_plain_data():
-    assert entropy(RANDOM) > 7.9
-    assert entropy(b"aaaa" * 1000) == 0.0
-    assert entropy(b"") == 0.0
-
-
-def test_unknown_files_are_excluded_only_after_the_user_says_so(project, tmp_path):
-    """EXT-03: 유형을 알 수 없는 파일을 임의로 제외하지 않는다."""
-    add(project, tmp_path, {"assets/data/a.bin": OPAQUE, "assets/data/b.bin": OPAQUE + b"x"})
-    leftover(project)
-    (request,) = project.requests.pending()
-    assert request.type is RequestType.DECISION
-    assert "assets/data (unknown): 2개" in request.reason
-    assert file_scopes(project)["app.apk!/assets/data/a.bin"][0] is None
-
-    project.requests.respond(request.id, OPTION_EXCLUDE_DATA)
-    summary = leftover(project)
-    assert file_scopes(project)["app.apk!/assets/data/a.bin"][0] == Scope.EXCLUDED
-    assert summary.unclassified_files == 0
-
-
-def test_code_bearing_formats_are_never_offered_for_bulk_exclusion(project, tmp_path):
-    hermes = b"\xc6\x1f\xbc\x03\xc1\x03\x19\x1f" + b"\x00" * 64
-    add(project, tmp_path, {"assets/index.android.bundle": hermes, "assets/x.bin": OPAQUE})
-    leftover(project)
-    by_type = {r.type: r for r in project.requests.pending()}
-    assert "Hermes 바이트코드" in by_type[RequestType.MATERIAL].reason
-    assert "index.android.bundle" not in by_type[RequestType.DECISION].reason
-
-    project.requests.respond(by_type[RequestType.MATERIAL].id, OPTION_EXEMPT)
-    leftover(project)
-    scope, reason = file_scopes(project)["app.apk!/assets/index.android.bundle"]
-    assert scope == Scope.EXCLUDED and "면제 승인됨" in reason
-
-
-def test_packer_traces_mark_encrypted_files_as_unobtained(project, tmp_path):
-    """EXT-09."""
-    elf = b"\x7fELF\x02\x01\x01" + b"\x00" * 64
-    plain = b"\x00\x09\x08\x07" * 4096  # 유형은 알 수 없지만 암호화된 것처럼 보이지는 않는다
-    add(
-        project,
-        tmp_path,
-        {"lib/arm64-v8a/libjiagu.so": elf, "assets/payload": RANDOM, "assets/plain": plain},
-    )
-    leftover(project)
-    state = file_scopes(project)
-    assert state["app.apk!/assets/payload"][0] == Scope.UNOBTAINED
-    assert "패커" in state["app.apk!/lib/arm64-v8a/libjiagu.so"][1]
-    assert state["app.apk!/assets/plain"][0] is None  # 암호화로 보이지 않는 것은 따로 묻는다
-    material = [r for r in project.requests.pending() if r.type is RequestType.MATERIAL]
-    assert len(material) == 1 and not material[0].blocking  # REQ-08: 비차단
-
-
-def test_packer_library_names_are_matched():
-    from sat.extract.base import FileEntry
-
-    entries = [
-        FileEntry(f"a!/lib/arm64-v8a/{n}", f"raw/a/{n}", "0" * 64, FileType.ELF, 10)
-        for n in ("libjiagu_64.so", "libgame.so")
-    ]
-    assert [(e.inner_path, label) for e, label in find_packers(entries)] == [
-        ("lib/arm64-v8a/libjiagu_64.so", "Qihoo 360 Jiagu")
-    ]
-
-
-def test_request_is_withdrawn_when_its_reason_is_gone(project, tmp_path):
-    add(project, tmp_path, {"assets/data/a.bin": OPAQUE})
-    run_extraction(project)
-    (request,) = [r for r in project.requests.pending() if r.type is RequestType.DECISION]
-    project.store.set_file_scope("app.apk!/assets/data/a.bin", Scope.EXCLUDED, "시험")
-    run_extraction(project)
-    assert project.requests.get(request.id).response == WITHDRAWN
-    assert [r for r in project.requests.pending() if r.type is RequestType.DECISION] == []
 
 
 def test_runtimes_are_detected_from_the_inventory():

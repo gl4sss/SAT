@@ -157,6 +157,54 @@ FINDING_ID = r"^F-\d{6}$"
 CHAIN_ID = r"^C-\d{6}$"
 UNIT_ID = r"^U-\d{6,}$"
 REQUEST_ID = r"^R-\d{6}$"
+BINARY_ID = r"^B-\d{6}$"
+
+
+# ---------------------------------------------------------------- A.4 대상 바이너리
+
+
+class ProtectionRecord(Record):
+    """EXT-20: 보호 기법 하나. 상태는 `켜짐`, `꺼짐`, `확인 못 함`, `해당 없음`이다."""
+
+    key: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+    state: str = Field(min_length=1)
+    detail: str = Field(min_length=1)
+
+
+class Binary(Record):
+    """대상 바이너리 하나 (부록 A.4).
+
+    ELF에서 기계적으로 읽은 것만 담는다. 식별 결과, 함수 수, 추출 도구는 뒤의 단계가 채운다.
+    """
+
+    id: str = Field(pattern=BINARY_ID)
+    container_path: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    size: int = Field(ge=0)
+    format: str = Field(min_length=1)
+    format_basis: str = ""
+    machine: str = Field(min_length=1)
+    bits: int
+    big_endian: bool
+    build_id: str | None = None
+    soname: str | None = None
+    needed: list[str] = Field(default_factory=list)
+    search_paths: list[str] = Field(default_factory=list)
+    stripped: bool
+    has_debug_info: bool = False
+    # 함수 이름의 출처 (TGT-09). 별도 심볼 파일을 적용하면 그 출처를 여기에 적는다.
+    symbol_source: str = Field(min_length=1)
+    exported_functions: int = Field(default=0, ge=0)
+    imported_symbols: int = Field(default=0, ge=0)
+    protections: list[ProtectionRecord] = Field(default_factory=list)
+    # 커널 모듈의 모듈 정보 (TGT-10). 커널 모듈이 아니면 비어 있다.
+    module_info: dict[str, list[str]] = Field(default_factory=dict)
+    # ELF를 읽다가 막힌 곳. 비어 있지 않으면 위의 값 가운데 일부가 빠져 있을 수 있다.
+    problems: list[str] = Field(default_factory=list)
+
+    _relative = field_validator("container_path")(check_relative_path)
 
 
 # ---------------------------------------------------------------- A.3 위치

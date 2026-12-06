@@ -28,6 +28,8 @@ from sat.userreq.requests import RequestService
 STATE_FILENAME = "state.sqlite"
 INPUT_DIR = "input"
 EVIDENCE_DIR = "evidence"
+# 제보 범위 문서를 넣는 곳 (SRF-12). 비어 있어도 된다.
+POLICY_DIR = "policy"
 PROJECTS_ENV = "SAT_PROJECTS_DIR"
 
 META_NAME = "project_name"
@@ -93,6 +95,7 @@ def create_project(root: Path, name: str) -> Project:
     directory.mkdir(parents=True)
     (directory / INPUT_DIR).mkdir()
     (directory / EVIDENCE_DIR).mkdir()
+    (directory / POLICY_DIR).mkdir()
     (directory / CONFIG_FILENAME).write_text(default_config_toml(), encoding="utf-8")
     store = Store(directory / STATE_FILENAME)
     store.set_meta(META_NAME, name)
