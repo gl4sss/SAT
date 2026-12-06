@@ -8,6 +8,7 @@ IDA를 화면 없이(idalib) 네트워크가 차단된 상태로 실행해, 함�
 
 from __future__ import annotations
 
+import bisect
 import glob
 import hashlib
 import json
@@ -157,6 +158,34 @@ def read_export(path: Path) -> tuple[dict, list[dict]]:
     with open(path, encoding="utf-8") as handle:
         header = json.loads(handle.readline())
         return header, [json.loads(line) for line in handle if line.strip()]
+
+
+def section_coverage(info: ElfInfo | None, records: list[dict]) -> list[str]:
+    """실행 섹션마다 내보낸 함수가 덮은 범위를 한 줄씩 적는다.
+
+    이름표에 있는 함수만 내보낸 기록에서, 어느 섹션이 검토 단위에 없는지 보이는 데 쓴다.
+    """
+    if info is None:
+        return []
+    sections = sorted(
+        (s for s in info.sections if s.executable and s.size > 0), key=lambda s: s.addr
+    )
+    counts = [0] * len(sections)
+    covered = [0] * len(sections)
+    starts = [s.addr for s in sections]
+    for record in records:
+        if record["file_offset"] < 0:
+            continue
+        index = bisect.bisect_right(starts, record["va"]) - 1
+        if index < 0 or record["va"] >= sections[index].addr + sections[index].size:
+            continue
+        counts[index] += 1
+        covered[index] += max(0, int(record.get("size") or 0))
+    return [
+        f"{s.name or '(이름 없음)'} {s.size / 1_048_576:.1f}MB: 함수 {counts[i]:,}개, "
+        f"덮은 바이트 {min(100.0, covered[i] * 100 / s.size):.0f}%"
+        for i, s in enumerate(sections)
+    ]
 
 
 # ---------------------------------------------------------------- IDA 실행
@@ -387,6 +416,24 @@ class NativeExtractor:
             print(f"[native] {lib.name} 완료 ({elapsed:.0f}초)", file=sys.stderr, flush=True)
 
         header, records = read_export(export)
+        recorded = header.get("input_sha256")
+        if recorded and recorded != lib.entry.sha256:
+            # 다른 곳에서 가져다 둔 기록이 이 파일의 것이 아니면 쓰지 않는다.
+            result.requests.append(
+                RequestDraft(
+                    type=RequestType.TOOL,
+                    reason=(
+                        f"{lib.name}의 내보내기 기록이 다른 파일의 것이다 "
+                        f"(기록 {recorded[:16]}, 대상 {lib.entry.sha256[:16]})."
+                    ),
+                    todo=(
+                        f"`.cache/native-export/{export.name}`을 지운 뒤 `{OPTION_RETRY}`를 고른다."
+                    ),
+                    options=[OPTION_RETRY, OPTION_EXEMPT],
+                    dedupe_key=f"tool:ida:{lib.entry.sha256[:16]}",
+                )
+            )
+            return
         bundle_dir = f"{NATIVE_DIR}/{lib.entry.target}/{lib.name}"
         build = build_native_units(
             records, bundle_dir, lib.entry.container_path, lib.entry.inner_path
@@ -396,12 +443,20 @@ class NativeExtractor:
             write_artifact(ctx.local(bundle_path), text.encode("utf-8"))
             result.artifacts.append(Artifact(bundle_path, "ida", version))
         result.units += build.units
-        result.file_scopes[lib.entry.container_path] = (
-            Scope.IN_SCOPE,
+        reason = (
             f"IDA {version}로 의사코드를 추출함 (함수 {build.functions}개, "
-            f"디컴파일 실패 {build.failed}개는 디스어셈블리로 대체)",
+            f"디컴파일 실패 {build.failed}개는 디스어셈블리로 대체)"
         )
         result.notes.append(
             f"{lib.name}: 함수 단위 {build.functions}개, 디컴파일 실패 {build.failed}개, "
             f"가져오기 항목 {build.imports}개(단위 아님), 파일 {len(build.files)}개"
         )
+        if header.get("only_named"):
+            # 읽는 범위가 줄어든 것이므로 수와 사유를 남긴다.
+            coverage = section_coverage(lib.info, records)
+            reason += ". 이름표에 있는 함수만 내보낸 기록이라 그 밖의 함수는 검토 단위에 없음"
+            result.notes.append(
+                f"{lib.name}: 이름표에 있는 함수만 내보낸 기록을 썼다. 이름표에 없는 함수는 "
+                "검토 단위에 없다. 실행 섹션별 범위: " + "; ".join(coverage)
+            )
+        result.file_scopes[lib.entry.container_path] = (Scope.IN_SCOPE, reason)

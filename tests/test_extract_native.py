@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from elfbuild import shared_object
 from helpers import make_elf
 from sat.config import CONFIG_FILENAME
 from sat.extract import native
@@ -188,9 +189,9 @@ def test_tools_are_wrapped_in_a_no_network_sandbox():
 # ---------------------------------------------------------------- 사용자 확인 (REQ-07)
 
 
-def register(project, tmp_path, name: str = "libgame.so") -> None:
+def register(project, tmp_path, name: str = "libgame.so", data: bytes | None = None) -> None:
     source = tmp_path / name
-    source.write_bytes(make_elf(["Java_com_example_game_Native_run"]))
+    source.write_bytes(data or make_elf(["Java_com_example_game_Native_run"]))
     add_target(project, source)
 
 
@@ -255,3 +256,87 @@ def test_missing_ida_becomes_a_tool_request_after_confirmation(tmp_path):
         assert "IDA" in request.reason
         assert summary.units_added == {"native": 0}
         assert scopes(project)["libgame.so!/libgame.so"][0] is None
+
+
+# ---------------------------------------------------------------- 보관해 둔 내보내기 기록
+
+
+def run_with_export(project, monkeypatch, tmp_path, make, data: bytes | None = None):
+    """확인을 받은 뒤, 대상의 해시 이름으로 내보내기 기록을 놓고 추출한다.
+
+    그 자리에 기록이 있으면 IDA를 돌리지 않고 읽는다. `make`는 대상의 ELF 정보와 해시를
+    받아 머리말과 함수 기록을 준다.
+    """
+    monkeypatch.setattr(native, "find_ida_dir", lambda configured: tmp_path)
+    monkeypatch.setattr(native, "network_block_available", lambda: True)
+    register(project, tmp_path, data=data)
+    run_extraction(project, [NativeExtractor()])
+    (request,) = project.requests.pending()
+    project.requests.respond(request.id, OPTION_PROCEED)
+
+    (row,) = project.store.list_files()
+    info = read_elf(project.directory / "evidence" / row["bundle_path"])
+    header, records = make(info, row["sha256"])
+    path = project.directory / ".cache" / "native-export" / f"{row['sha256']}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [{"backend": "ida", "backend_version": "9.2", **header}, *records]
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    return run_extraction(project, [NativeExtractor()])
+
+
+def with_sections() -> bytes:
+    """실행 섹션이 있는 공유 객체. `make_elf`의 것에는 섹션 표가 없다."""
+    b = shared_object()
+    b.dynamic(b.dyn)
+    return b.build()
+
+
+ONE_FUNCTION = [record("sub_10", 0x10, "void sub_10() {}")]
+
+
+def test_named_only_export_says_what_it_leaves_out(tmp_path, monkeypatch):
+    """이름표에 있는 함수만 든 기록을 쓰면, 줄어든 범위를 수와 함께 남긴다."""
+    seen = {}
+
+    def make(info, sha):
+        text = next(s for s in info.sections if s.executable and s.size)
+        seen["section"] = text.name
+        records = [record("Game$$Run", text.addr, "void Run() {}", offset=text.offset)]
+        return {"only_named": True, "named": 1}, records
+
+    with create_project(tmp_path / "projects", "demo") as project:
+        summary = run_with_export(project, monkeypatch, tmp_path, make, with_sections())
+        assert summary.units_added == {"native": 1}
+        (note,) = [n for n in summary.notes if "이름표에 있는 함수만" in n]
+        assert f"{seen['section']} " in note and "함수 1개" in note
+        scope, reason = scopes(project)["libgame.so!/libgame.so"]
+        assert scope == Scope.IN_SCOPE and "이름표에 있는 함수만" in reason
+
+
+def test_full_export_has_no_such_note(tmp_path, monkeypatch):
+    with create_project(tmp_path / "projects", "demo") as project:
+        summary = run_with_export(project, monkeypatch, tmp_path, lambda i, s: ({}, ONE_FUNCTION))
+        assert summary.units_added == {"native": 1}
+        assert not [n for n in summary.notes if "이름표" in n]
+        assert "이름표" not in scopes(project)["libgame.so!/libgame.so"][1]
+
+
+def test_export_of_another_file_is_not_used(tmp_path, monkeypatch):
+    """다른 곳에서 가져다 둔 기록이 이 파일의 것이 아니면 단위를 만들지 않는다."""
+    with create_project(tmp_path / "projects", "demo") as project:
+        summary = run_with_export(
+            project, monkeypatch, tmp_path, lambda i, s: ({"input_sha256": "f" * 64}, ONE_FUNCTION)
+        )
+        assert summary.units_added == {"native": 0}
+        (request,) = project.requests.pending()
+        assert request.type is RequestType.TOOL and "다른 파일" in request.reason
+        assert scopes(project)["libgame.so!/libgame.so"][0] is None
+
+
+def test_export_of_the_same_file_is_used(tmp_path, monkeypatch):
+    with create_project(tmp_path / "projects", "demo") as project:
+        summary = run_with_export(
+            project, monkeypatch, tmp_path, lambda i, s: ({"input_sha256": s}, ONE_FUNCTION)
+        )
+        assert summary.units_added == {"native": 1}
+        assert project.requests.pending() == []
