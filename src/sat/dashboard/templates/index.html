@@ -13,6 +13,12 @@
   </thead>
   <tbody>
     {% for p in projects %}
+    {% if p.error %}
+    <tr>
+      <td>{{ p.name }}</td>
+      <td colspan="5" class="muted">읽지 못함: {{ p.error }}</td>
+    </tr>
+    {% else %}
     <tr>
       <td><a href="{{ url_for('overview', name=p.name) }}">{{ p.name }}</a></td>
       <td>{{ p.targets | join(', ') or '(없음)' }}</td>
@@ -24,6 +30,7 @@
       <td>{{ p.last_activity or '-' }}</td>
       <td class="right">{{ p.pending_requests }}</td>
     </tr>
+    {% endif %}
     {% endfor %}
   </tbody>
 </table>

@@ -1,24 +1,56 @@
-"""취약점 키우기 출력의 기계적 검증 (ESC-02, ESC-05, ESC-06, ESC-10 ~ ESC-13, ESC-16, WRK-07).
+"""취약점 키우기 출력의 기계적 검증 (ESC-02, ESC-05, ESC-10 ~ ESC-13, ESC-16, WRK-07, WRK-13).
 
-워커가 완료를 보고해도, 여기서 하나라도 불합격이면 그 작업 단위는 완료가 아니다.
+워커가 완료를 보고해도, 핵심 필드가 하나라도 불합격이면 그 작업 단위는 완료가 아니다.
 판정은 모두 기계적으로 확인할 수 있는 것뿐이다 (ORC-02).
+
+필드는 핵심과 보조로 나눈다 (WRK-13). 핵심(체인의 고리, 평가, 인용, 열람한 위치, 값을 정하는
+쪽)은 엄격하게 본다. 보조(고리의 주소 범위, 가정을 푼 근거, 범위 판정의 근거, 영향받는 API,
+다음에 찾아볼 곳)는 대조에 실패하면 그 항목만 버리고 무엇을 왜 버렸는지 남긴다.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 
 from pydantic import ValidationError
 
-from sat.escalate.prompt import KIND_FOCUS
-from sat.models.records import FindingKind, FindingStatus, Likelihood, SourceRef
-from sat.models.worker_io import NEW_REF, EscalateOutput, FindingDraft
-from sat.project import Project
+from sat.escalate import control
+from sat.escalate.prompt import KIND_FOCUS, policy_documents
+from sat.models.records import (
+    AddressRange,
+    CallerAssumption,
+    Controller,
+    FindingKind,
+    FindingStatus,
+    Likelihood,
+    PolicyScope,
+    PolicyVerdict,
+    ResolutionKind,
+    SourceRef,
+)
+from sat.models.worker_io import NEW_REF, ChainDraft, EscalateOutput, FindingDraft, PolicyOutput
+from sat.project import EVIDENCE_DIR, POLICY_DIR, Project
 from sat.review.chunker import SourceCache
 from sat.review.validate import check_snippet, relocate_snippet
 
 _NEW = re.compile(NEW_REF)
+
+
+POLICY_PREFIX = f"{POLICY_DIR}/"
+NOTE_NO_POLICY_VERDICT = "워커가 범위 판정을 적지 않았다"
+
+
+@dataclass
+class ChainExtras:
+    """체인 하나의, 대조를 거친 보조 필드."""
+
+    assumptions: list[CallerAssumption] = field(default_factory=list)
+    # 고리의 순번(0부터) → 대조를 통과한 명령 주소의 범위.
+    asm_ranges: dict[int, AddressRange] = field(default_factory=dict)
+    policy_scope: PolicyVerdict | None = None
+    affected_api: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -30,6 +62,12 @@ class EscalateCheck:
     drafts: dict[str, FindingDraft] = field(default_factory=dict)
     # 있는 곳이 아니어서 버린 "다음에 찾아볼 곳". 결과는 받아들이고 이것만 뺀다.
     dropped_hints: list[str] = field(default_factory=list)
+    # 체인의 순번 → 보조 필드.
+    extras: dict[int, ChainExtras] = field(default_factory=dict)
+    # 범위 판정만 다시 한 작업에서, 체인 ID → 대조를 거친 판정.
+    policy_verdicts: dict[str, PolicyVerdict | None] = field(default_factory=dict)
+    # WRK-13: 대조에 실패해 버린 보조 필드. 무엇을 왜 버렸는지 적는다.
+    dropped_fields: list[str] = field(default_factory=list)
 
 
 def _fail(message: str) -> EscalateCheck:
@@ -71,6 +109,219 @@ def check_ref(ref: SourceRef, source: SourceCache, what: str) -> str | None:
     if ref.line_start > len(source.lines(ref.bundle_path)):
         return f"{what}의 줄 번호가 파일의 끝을 넘는다: {ref.bundle_path} {ref.line_start}행"
     return None
+
+
+def parse_hex(text: str | None) -> int | None:
+    if text is None or not text.strip():
+        return None
+    return int(text.strip().lower().removeprefix("0x"), 16)
+
+
+def exported_names(project: Project) -> set[str]:
+    """대상 바이너리들이 내보내는 함수의 이름."""
+    from sat.extract.native import LIBRARIES_JSON
+
+    evidence = project.directory / EVIDENCE_DIR
+    path = evidence / LIBRARIES_JSON
+    names: set[str] = set()
+    if not path.is_file():
+        return names
+    for lib in json.loads(path.read_text(encoding="utf-8")):
+        table = evidence / lib["directory"] / "index" / "exports.tsv"
+        if not table.is_file():
+            continue
+        for line in table.read_text(encoding="utf-8").splitlines()[1:]:
+            parts = line.split("\t")
+            if len(parts) >= 2 and parts[1]:
+                try:
+                    names.add(json.loads(parts[1]))
+                except ValueError:
+                    names.add(parts[1])
+    return names
+
+
+def check_policy_verdict(
+    project: Project, verdict: PolicyVerdict | None, documents: list[str], what: str
+) -> tuple[PolicyVerdict | None, str | None]:
+    """SRF-14: 범위 판정의 근거 위치를 범위 문서와 대조한다. (받아들일 판정, 버린 사유)."""
+    if not documents:
+        # 범위 문서가 없으면 범위 판정을 하지 않는다.
+        return None, None
+    if verdict is None:
+        return (
+            PolicyVerdict(scope=PolicyScope.UNKNOWN, reason=NOTE_NO_POLICY_VERDICT),
+            f"{what}: {NOTE_NO_POLICY_VERDICT}. `불명`으로 둔다",
+        )
+    if verdict.scope is PolicyScope.UNKNOWN:
+        return verdict.model_copy(update={"ref": None}), None
+    problem = None
+    if verdict.ref is None:
+        problem = "근거가 된 문서의 위치가 없다"
+    else:
+        name = verdict.ref.path.removeprefix("./").removeprefix(POLICY_PREFIX)
+        path = project.directory / EVIDENCE_DIR / POLICY_DIR / name
+        if name not in documents or not path.is_file():
+            problem = f"범위 문서에 없는 파일이다: {verdict.ref.path}"
+        else:
+            total = len(path.read_text(encoding="utf-8", errors="replace").split("\n"))
+            if verdict.ref.line_start > total or verdict.ref.line_end < verdict.ref.line_start:
+                problem = (
+                    f"줄 번호가 문서의 범위를 벗어난다: {verdict.ref.path} "
+                    f"{verdict.ref.line_start}-{verdict.ref.line_end}행"
+                )
+            elif name != verdict.ref.path:
+                verdict = verdict.model_copy(
+                    update={"ref": verdict.ref.model_copy(update={"path": name})}
+                )
+    if problem is None:
+        return verdict, None
+    note = (
+        f"{what}: 범위 판정 `{verdict.scope}`의 근거를 대조하지 못했다 ({problem}). `불명`으로 둔다"
+    )
+    return (
+        PolicyVerdict(
+            scope=PolicyScope.UNKNOWN,
+            reason=f"워커는 `{verdict.scope}`으로 적었으나 근거를 대조하지 못했다: {problem}",
+        ),
+        note,
+    )
+
+
+def _function_range(project: Project, finding_id: str, drafts: dict[str, FindingDraft]):
+    """고리가 가리키는 발견이 든 함수의 주소 범위. 알 수 없으면 None."""
+    store = project.store
+    native = None
+    if _NEW.match(finding_id):
+        draft = drafts.get(finding_id)
+        unit = store.get_unit(draft.unit_id) if draft is not None else None
+        native = unit.native if unit is not None else None
+    else:
+        finding = store.get_finding(finding_id)
+        if finding is not None and finding.location:
+            native = finding.location[0].native
+    if native is None or not native.size:
+        return None
+    return native.virtual_address, native.virtual_address + native.size
+
+
+def check_extras(
+    project: Project,
+    index: int,
+    chain: ChainDraft,
+    check: EscalateCheck,
+    source: SourceCache,
+    documents: list[str],
+    exports: set[str] | None,
+    entries: list,
+) -> ChainExtras:
+    """체인 하나의 보조 필드를 대조한다. 실패한 항목은 버리고 사유를 남긴다 (WRK-13)."""
+    extras = ChainExtras()
+    what = f"체인 {index}"
+
+    # EVD-10: 고리의 주소 범위는 그 고리의 발견이 든 함수의 범위 안이어야 한다.
+    for number, link in enumerate(chain.links):
+        if link.asm_start is None and link.asm_end is None:
+            continue
+        try:
+            start, end = parse_hex(link.asm_start), parse_hex(link.asm_end)
+        except ValueError:
+            check.dropped_fields.append(
+                f"{what}의 고리 {number + 1}: 주소 범위를 읽을 수 없어 버렸다 "
+                f"({link.asm_start!r} ~ {link.asm_end!r})"
+            )
+            continue
+        start = end if start is None else start
+        end = start if end is None else end
+        if end < start:
+            start, end = end, start
+        bounds = _function_range(project, link.finding_id, check.drafts)
+        if bounds is not None and not (bounds[0] <= start and end < bounds[1]):
+            check.dropped_fields.append(
+                f"{what}의 고리 {number + 1}: 주소 범위 {start:#x}~{end:#x}가 발견이 든 함수의 "
+                f"범위({bounds[0]:#x}~{bounds[1]:#x}) 밖이어서 버렸다"
+            )
+            continue
+        extras.asm_ranges[number] = AddressRange(start=start, end=end)
+
+    # SRF-08: 가정은 주어진 전제나 확인된 호출자로만 풀린다.
+    assumptions: list[CallerAssumption] = []
+    for draft in chain.caller_assumptions:
+        assumption = CallerAssumption(
+            kind=draft.kind, function=draft.function, position=draft.position, extent=draft.extent
+        )
+        if draft.resolved and draft.resolution is ResolutionKind.CONFIRMED_CALLER:
+            problem = (
+                "근거 위치가 없다"
+                if draft.resolution_evidence is None
+                else check_ref(draft.resolution_evidence, source, "가정을 푼 근거")
+            )
+            if problem is None:
+                assumption = assumption.model_copy(
+                    update={
+                        "resolved": True,
+                        "resolution": ResolutionKind.CONFIRMED_CALLER,
+                        "resolution_evidence": draft.resolution_evidence,
+                        "resolution_note": draft.resolution_note,
+                    }
+                )
+            else:
+                check.dropped_fields.append(
+                    f"{what}의 호출자 가정({draft.function}의 {draft.position}): 확인된 호출자로 "
+                    f"풀었다고 적었으나 근거를 대조하지 못해 풀리지 않은 것으로 둔다 ({problem})"
+                )
+        elif draft.resolved and control.match(assumption, entries) is None:
+            # 주어진 전제로 푸는 것은 오케스트레이터가 명세와 맞추어 한다.
+            check.dropped_fields.append(
+                f"{what}의 호출자 가정({draft.function}의 {draft.position}): 풀었다고 적었으나 "
+                "통제 인자 명세에 맞는 항목이 없어 풀리지 않은 것으로 둔다"
+            )
+        assumptions.append(assumption)
+    extras.assumptions, _ = control.resolve(assumptions, entries)
+
+    extras.policy_scope, note = check_policy_verdict(project, chain.policy_scope, documents, what)
+    if note:
+        check.dropped_fields.append(note)
+
+    for name in chain.affected_api:
+        plain = control.normalize_function(name)
+        if exports is None or not exports or plain in exports or name in exports:
+            extras.affected_api.append(name)
+        else:
+            check.dropped_fields.append(
+                f"{what}: `affected_api`의 `{name}`은 대상이 내보내는 함수가 아니어서 버렸다"
+            )
+    return extras
+
+
+def validate_policy(project: Project, payload: dict, raw_output: dict | None) -> EscalateCheck:
+    """SRF-15: 범위 판정만 다시 하는 작업의 출력. 주어진 체인마다 판정이 있어야 한다."""
+    if raw_output is None:
+        return _fail("응답이 없다")
+    try:
+        output = PolicyOutput.model_validate(raw_output)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        where = ".".join(str(part) for part in first["loc"])
+        return _fail(f"응답이 형식에 맞지 않는다: {where}: {first['msg']}")
+    answered = [verdict.chain_id for verdict in output.verdicts]
+    missing = [chain_id for chain_id in payload["chain_ids"] if chain_id not in answered]
+    if missing:
+        return _fail(f"범위 판정이 빠진 체인이 있다: {', '.join(missing)}")
+    extra = sorted(set(answered) - set(payload["chain_ids"]))
+    if extra:
+        return _fail(f"주어지지 않은 체인을 판정했다: {', '.join(extra)}")
+    if len(answered) != len(set(answered)):
+        return _fail("같은 체인을 두 번 판정했다")
+    check = EscalateCheck(True)
+    documents = policy_documents(project)
+    for verdict in output.verdicts:
+        kept, note = check_policy_verdict(
+            project, verdict.policy_scope, documents, f"체인 {verdict.chain_id}"
+        )
+        check.policy_verdicts[verdict.chain_id] = kept
+        if note:
+            check.dropped_fields.append(note)
+    return check
 
 
 def validate_escalation(
@@ -174,6 +425,11 @@ def validate_escalation(
 
     blocked = {m.chain_index for m in output.missing_links if m.chain_index is not None}
     for index, chain in enumerate(output.chains):
+        # SRF-05: 값을 정하는 쪽이 `미상`이면 무엇을 가정했는지 적어야 한다.
+        if chain.controller.who is Controller.UNKNOWN and not chain.caller_assumptions:
+            return _fail(
+                f"체인 {index}: `controller`가 `미상`인데 `caller_assumptions`가 비어 있다"
+            )
         for link in chain.links:
             problem = known(link.finding_id)
             if problem:
@@ -191,6 +447,28 @@ def validate_escalation(
                 )
         if chain.likelihood.grade is Likelihood.CONFIRMED and index in blocked:
             return _fail(f"체인 {index}: 확정(정적) 등급인데 빠진 고리가 있다")
+
+    # WRK-13: 보조 필드는 대조에 실패한 항목만 버린다.
+    documents = policy_documents(project)
+    entries = control.entries_from_meta(project)
+    exports = (
+        exported_names(project) if any(chain.affected_api for chain in output.chains) else None
+    )
+    for index, chain in enumerate(output.chains):
+        check.extras[index] = check_extras(
+            project, index, chain, check, source, documents, exports, entries
+        )
+        # 6.1절: 메모리 오염을 다루는 체인의 `확정(정적)`은 디스어셈블리로도 확인한 것이다.
+        if (
+            chain.likelihood.grade is Likelihood.CONFIRMED
+            and chain.memory is not None
+            and not check.extras[index].asm_ranges
+        ):
+            return _fail(
+                f"체인 {index}: 메모리 오염을 다루는 체인을 확정(정적)으로 적었지만, "
+                "디스어셈블리로 확인한 주소 범위(`asm_start`, `asm_end`)가 대조를 통과한 "
+                "고리가 없다"
+            )
 
     cleaned = []
     for missing_link in output.missing_links:

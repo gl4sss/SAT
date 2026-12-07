@@ -58,15 +58,11 @@ def _connect(host: str, port: int) -> None:
         pass
 
 
-TOOL_JADX = "jadx"
-TOOL_APKTOOL = "apktool"
 TOOL_CODEX = "codex"
 TOOL_IDA = "ida-mcp"
 TOOL_GHIDRA = "ghidra"
 
 _VERSION_COMMANDS = {
-    TOOL_JADX: ["jadx", "--version"],
-    TOOL_APKTOOL: ["apktool", "--version"],
     TOOL_CODEX: ["codex", "--version"],
 }
 
@@ -97,7 +93,7 @@ class ToolChecker:
         raise ValueError(f"알 수 없는 도구이다: {name}")
 
     def check_all(self, names: Iterable[str] | None = None) -> list[ToolStatus]:
-        names = names or [TOOL_JADX, TOOL_APKTOOL, TOOL_CODEX, TOOL_IDA, TOOL_GHIDRA]
+        names = names or [TOOL_CODEX, TOOL_IDA, TOOL_GHIDRA]
         return [self.check(name) for name in names]
 
     def _check_command(self, name: str) -> ToolStatus:

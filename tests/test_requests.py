@@ -81,6 +81,7 @@ def test_pending_blocking_request_keeps_the_gate_closed(store, requests):
     """REQ-09: 차단된 단위가 해소되기 전에는 게이트를 열지 않는다."""
     store.set_meta(stages.META_STAGE, "S2")
     store.set_meta(stages.META_RECHECK_DONE, True)
+    store.set_meta(stages.META_CROSSCHECK_DONE, True)
     assert stages.gate_g2(stages.read_snapshot(store)).open
 
     request = tool_request(requests)

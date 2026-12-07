@@ -1,0 +1,11 @@
+{
+  "comment": "디컴파일러(Hex-Rays)의 경고 가운데 검토 단위의 머리 주석에 싣지 않는 것. 여기에 없는 경고는 모두 싣는다. 싣지 않는 경고도 보조 인덱스(index/functions.jsonl)에는 남는다.",
+  "hidden": {
+    "9": "WARN_GUESSED_TYPE: 심볼이 없는 바이너리에서는 거의 모든 함수에 붙어 신호가 되지 못한다",
+    "46": "WARN_OPT_VALRNG: 최적화가 값의 범위로 코드를 줄였다는 알림",
+    "52": "WARN_OPT_VALRNG2: 위와 같다",
+    "53": "WARN_OPT_VALRNG3: 위와 같다",
+    "54": "WARN_OPT_USELESS_JCND: 쓸모없는 조건 분기를 줄였다는 알림",
+    "56": "WARN_OPT_VALRNG4: 위와 같다"
+  }
+}

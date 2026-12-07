@@ -102,7 +102,7 @@ def chain_fields(**overrides) -> dict:
     fields = dict(
         id="C-000001",
         hypothesis="링크 하나로 인증 토큰을 탈취한다",
-        attacker_model=["악성 링크·파일을 여는 사용자"],
+        attacker_model=["원격 입력 제공자"],
         links=[
             dict(finding_id="F-000001", satisfies="링크를 연다", gains="URL 로드", verified=True)
         ],
@@ -160,7 +160,7 @@ def test_chain_needs_an_attacker_model():
 def test_excluded_unit_needs_a_reason():
     with pytest.raises(ValidationError):
         make_unit(1, scope="제외")
-    make_unit(1, scope="제외", exclusion_reason="서드파티")
+    make_unit(1, scope="제외", exclusion_reason="식별된 오픈소스")
 
 
 def test_exclusion_reason_is_limited_to_the_spec():
@@ -170,11 +170,9 @@ def test_exclusion_reason_is_limited_to_the_spec():
 
 def test_native_unit_needs_address_and_offset():
     with pytest.raises(ValidationError):
-        make_unit(1, kind="네이티브 함수", code_kind="네이티브 의사코드")
+        make_unit(1, native=None)
     make_unit(
         1,
-        kind="네이티브 함수",
-        code_kind="네이티브 의사코드",
         native=NativeLocation(
             library="lib/arm64-v8a/libapp.so", virtual_address=0x1000, file_offset=0x1000
         ),
@@ -187,7 +185,16 @@ def test_native_unit_needs_address_and_offset():
 def test_review_output_reports_units_left_out():
     """C.2: 범위 목록의 단위가 하나라도 빠지면 형식 불합격이다."""
     output = ReviewOutput(
-        units=[dict(unit_id="U-000001", verdict="이상 없음", summary="입력을 돌려준다", calls=[])],
+        units=[
+            dict(
+                unit_id="U-000001",
+                verdict="이상 없음",
+                summary="입력을 돌려준다",
+                calls=[],
+                decompiler_doubts=[],
+                entry_candidate=None,
+            )
+        ],
         findings=[],
         unobtained=[],
         injection_suspects=[],
@@ -294,6 +301,9 @@ def test_worker_schemas_are_strict():
         "capability": {"tag": "기타", "text": "t"},
         "constraints": None,
         "trust_assumption": None,
+        "inputs": [],
+        "flows_to": None,
+        "entry_kind": "내보낸 함수",
         "verified": [],
         "unverified": [],
     }

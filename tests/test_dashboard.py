@@ -200,17 +200,17 @@ def test_exclusions_are_counted_and_listed(root, client):
                 make_unit(
                     50 + n,
                     scope="제외",
-                    exclusion_reason="서드파티",
-                    scope_evidence="패키지 접두사 com.lib",
-                    symbol=f"com.lib.L{n}.run()V",
+                    exclusion_reason="식별된 오픈소스",
+                    scope_evidence="zlib의 함수와 이름이 같다",
+                    symbol=f"inflate_table_{n}",
                 )
                 for n in range(3)
             ]
         )
     body = text(get(client, "/p/demo/scope"))
-    assert "서드파티" in body and ">3<" in body
-    listed = text(get(client, "/p/demo/scope?label=서드파티"))
-    assert "com.lib.L0.run()V" in listed and "패키지 접두사 com.lib" in listed
+    assert "식별된 오픈소스" in body and ">3<" in body
+    listed = text(get(client, "/p/demo/scope?label=식별된 오픈소스"))
+    assert "inflate_table_0" in listed and "zlib의 함수와 이름이 같다" in listed
 
 
 def test_quality_shows_miss_rates_failures_and_usage(root, client):
@@ -224,12 +224,12 @@ def test_quality_shows_miss_rates_failures_and_usage(root, client):
                 "threshold": 0.1,
                 "full_recheck_kinds": [],
                 "by_kind": {
-                    "Java 수준 소스": {"sampled": 4, "rechecked": 4, "missed": 1, "miss_rate": 0.25}
+                    "네이티브 코드": {"sampled": 4, "rechecked": 4, "missed": 1, "miss_rate": 0.25}
                 },
             },
         )
     body = text(get(client, "/p/demo/quality"))
-    assert "Java 수준 소스" in body and "25.0%" in body
+    assert "네이티브 코드" in body and "25.0%" in body
     assert "취약점 키우기" in body and "실패율" in body
     assert "입력 토큰" in body and "실패하거나 거부된 호출" in body
 
@@ -249,7 +249,7 @@ def test_requests_closed_by_default_show_when_they_close(root, client):
             reason="실행 중에 코드를 내려받는다.",
             todo="넣거나 넘어간다.",
             options=[OPTION_SUPPLIED, OPTION_SKIP],
-            dedupe_key=f"{UNOBTAINED_KEY}extracted/java/app.apk/a/Main.java",
+            dedupe_key=f"{UNOBTAINED_KEY}{esc.path_of('recv')}",
         )
         other = p.requests.create(
             type="판단",
@@ -299,11 +299,11 @@ def test_findings_are_listed_filtered_and_opened(client):
     """DSH-08."""
     body = text(get(client, "/p/demo/findings"))
     assert "6건" in body and "F-000001" in body and "C-000001" in body
-    assert "F-000002" not in text(get(client, "/p/demo/findings?q=Main.java"))
+    assert "F-000002" not in text(get(client, "/p/demo/findings?q=recv.c"))
     assert "0건" in text(get(client, "/p/demo/findings?kind=진입점"))
     detail = text(get(client, "/p/demo/findings/F-000001"))
-    assert "new WebHost().open(link);" in detail and 'class="line marked"' in detail
-    assert "임의의 URL을 WebView에 로드한다" in detail and "단독 평가" in detail
+    assert "len = *(unsigned __int16 *)(buf + 2);" in detail and 'class="line marked"' in detail
+    assert "능력의 설명" in detail and "단독 평가" in detail
     assert "snippet" not in detail and "스니펫 해시" in detail
 
 
@@ -319,7 +319,7 @@ def test_chains_show_impact_links_and_source(client):
     assert "C-000001" in listing and "<b>높음</b>" in listing and "빠진 고리" in listing
     detail = text(get(client, "/p/demo/chains/C-000001"))
     assert detail.count("원문으로 확인함") == 3
-    assert "view.loadUrl" in detail and "vuln-C-000001.md" in detail
+    assert "memcpy(body, buf + 8, len);" in detail and "vuln-C-000001.md" in detail
     assert rep.REPRO in detail
     report = text(get(client, "/p/demo/reports?file=vuln-C-000001.md"))
     assert "## 한계" in report
@@ -365,17 +365,17 @@ def test_chains_can_be_sorted_by_impact(root, client):
 
 def test_false_positive_mark_and_its_undo(root, client):
     """DSH-13, T5-05의 완료 기준."""
-    marked = post(client, "/p/demo/findings/F-000002/reject", reason="호스트 검사가 충분하다")
+    marked = post(client, "/p/demo/findings/F-000002/reject", reason="크기 검사가 충분하다")
     assert marked.status_code == 302
     with open_project(root, "demo") as p:
         finding = p.store.get_finding("F-000002")
         assert finding.status is FindingStatus.USER_REJECTED and finding.status_at
-        assert finding.status_reason == "호스트 검사가 충분하다"
+        assert finding.status_reason == "크기 검사가 충분하다"
         # 다시 평가로 이어진다.
         assert p.store.get_chain("C-000001").status is ChainStatus.NEEDS_REEVALUATION
         assert stages.read_snapshot(p.store).stage == "S3"
     detail = text(get(client, "/p/demo/findings/F-000002"))
-    assert "호스트 검사가 충분하다" in detail and "표시 되돌리기" in detail
+    assert "크기 검사가 충분하다" in detail and "표시 되돌리기" in detail
     assert "재평가 필요" in text(get(client, "/p/demo/chains"))
     empty = post(client, "/p/demo/findings/F-000001/reject", reason=" ")
     assert "사유를 적어야 한다" in text(get(client, empty.headers["Location"]))
@@ -392,19 +392,19 @@ def test_restored_finding_returns_to_the_chain_when_reevaluated(tmp_path):
     with create_project(tmp_path / "projects", "demo") as p:
         ids = p.ids = esc.setup_project(p)
         run_escalate(p, esc.FakeWorker(esc.spec_chain(p)))
-        reject_finding(p, ids["host"], "오탐")
+        reject_finding(p, ids["alloc"], "오탐")
         run_escalate(p, esc.FakeWorker())  # 그 발견 없이는 성립하지 않는다
         assert p.store.get_chain("C-000001").status is ChainStatus.NOT_ESTABLISHED
         with pytest.raises(EscalateError):
-            restore_finding(p, ids["link"], "표시된 적이 없다")
-        assert restore_finding(p, ids["host"], "되돌림") == ["C-000001"]
+            restore_finding(p, ids["header"], "표시된 적이 없다")
+        assert restore_finding(p, ids["alloc"], "되돌림") == ["C-000001"]
         assert stages.read_snapshot(p.store).stage == "S3"
 
         def respond(info, default):
-            assert ids["host"] in info["findings"]  # 되돌린 발견을 다시 재료로 준다
+            assert ids["alloc"] in info["findings"]  # 되돌린 발견을 다시 재료로 준다
             default["chains"] = [
                 esc.chain_draft(
-                    [ids["link"], ids["host"], ids["bridge"]], replaces=info["chain_id"]
+                    [ids["header"], ids["alloc"], ids["copy"]], replaces=info["chain_id"]
                 )
             ]
             return default
@@ -563,12 +563,12 @@ def test_chains_can_be_filtered_by_attacker_model(root, client):
     """
     from urllib.parse import quote
 
-    from sat.models.records import Chain
+    from sat.models.records import AttackerModel, Chain
 
     app, server, user = (
-        "같은 기기의 악성 앱",
-        "원격 서버·콘텐츠 제공자",
-        "악성 링크·파일을 여는 사용자",
+        "같은 기기의 낮은 권한 프로세스",
+        "원격 입력 제공자",
+        "물리 접근",
     )
     with open_project(root, "demo") as p:
         base = p.store.get_chain("C-000001")
@@ -598,4 +598,16 @@ def test_chains_can_be_filtered_by_attacker_model(root, client):
     assert listed("없는 전제") == everything
     body = text(get(client, f"/p/demo/chains?attacker={quote(app)}"))
     boxes = re.findall(r'name="attacker" value="([^"]+)" (checked)?', body)
-    assert len(boxes) == 5 and [value for value, on in boxes if on] == [app]
+    assert len(boxes) == len(AttackerModel) and [value for value, on in boxes if on] == [app]
+
+
+def test_project_list_opens_even_when_a_project_cannot_be_read(root):
+    """옛 형식의 설정 파일이 남은 프로젝트가 있어도 첫 화면이 열린다."""
+    (root / "fresh" / "sat.toml").write_text('[tools]\njadx_max_heap = "4g"\n', encoding="utf-8")
+    app = create_app(root)
+    app.testing = True
+    response = get(app.test_client(), "/")
+    assert response.status_code == 200
+    body = text(response)
+    assert "demo" in body and "읽지 못함: sat.toml의 값이 잘못되었다" in body
+    assert 'href="/p/fresh/"' not in response.get_data(as_text=True)

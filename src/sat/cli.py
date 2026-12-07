@@ -103,6 +103,9 @@ def list_command(root: RootOption = None) -> None:
         typer.echo("프로젝트가 없다.")
         return
     for s in summaries:
+        if s.error:
+            typer.echo(f"{s.name}\t(읽지 못함: {s.error})")
+            continue
         targets = ", ".join(s.targets) or "(대상 없음)"
         typer.echo(
             f"{s.name}\t{targets}\t{s.stage} {STAGE_NAMES[s.stage]}\t"
@@ -119,6 +122,7 @@ def status_command(name: str, root: RootOption = None) -> None:
             st = status(project)
             attack_surfaces = project.config.scope.attack_surfaces
             recheck = project.store.get_meta("recheck_result")
+            cross = project.store.get_meta("crosscheck_result")
             escalation = project.store.get_meta("escalate_state")
             chain_lines = _chain_counts(project)
     except (ProjectError, ConfigError, AlreadyRunning) as exc:
@@ -147,6 +151,12 @@ def status_command(name: str, root: RootOption = None) -> None:
                 f"  {kind}: 재검토 {entry['rechecked']}/{entry['sampled']}개, "
                 f"미탐률 {entry['miss_rate']:.1%}"
             )
+    if cross:
+        results = ", ".join(f"{k} {v:,}건" for k, v in sorted(cross["by_result"].items()))
+        typer.echo(
+            f"교차 확인: 작업 {cross['done']:,}/{cross['work_units']:,}개 완료, "
+            f"끝내 실패 {cross['failed']:,}개" + (f" ({results})" if results else "")
+        )
     if escalation and escalation.get("finished"):
         typer.echo(
             f"취약점 키우기 탐색: 종료 ({escalation['reason']}, {escalation['round']}라운드)"
@@ -318,6 +328,8 @@ def extract(name: str, root: RootOption = None) -> None:
             summary = run_extraction(project, progress=_progress)
             file_rows = project.store.file_counts()
             unit_rows = project.store.unit_counts()
+            blocking = len(project.requests.pending(blocking_only=True))
+            gate = stages.gate_g1(stages.read_snapshot(project.store))
     except (ProjectError, ConfigError, ExtractionError, AlreadyRunning) as exc:
         raise _fail(str(exc)) from exc
     inv = summary.inventory
@@ -344,6 +356,23 @@ def extract(name: str, root: RootOption = None) -> None:
         typer.echo(f"새 사용자 요청: {', '.join(summary.requests_created)}")
     typer.echo(f"분류되지 않은 파일: {summary.unclassified_files}개")
     typer.echo(f"현재 단계: {summary.stage} {STAGE_NAMES[summary.stage]}")
+    if summary.stage != stages.Stage.S1:
+        return
+    # 다음에 할 일을 한 줄로 알린다 (EXT-13).
+    if blocking:
+        typer.echo(
+            f"다음: 응답을 기다리는 요청이 {blocking}건 있다. `sat requests {name}`으로 보고 "
+            f"`sat respond {name} <요청 ID> --choice <선택지>`로 응답한 뒤 추출을 다시 실행한다."
+        )
+    elif gate.open:
+        typer.echo(f"다음: `sat review {name}`으로 코드 검토를 시작한다.")
+    elif gate.reasons == ("사용자가 검토 시작을 확인하지 않았다",):
+        typer.echo(
+            f"다음: 결과가 맞으면 `sat confirm {name}`으로 검토 시작을 확인하고 "
+            f"`sat review {name}`을 실행한다."
+        )
+    else:
+        typer.echo("다음: 남은 조건을 `sat status`로 확인한다. " + "; ".join(gate.reasons))
 
 
 @app.command()
@@ -441,8 +470,8 @@ def review(
         list[str] | None,
         typer.Option(
             "--attack-surface",
-            help="우선 조사할 공격 표면. 여러 번 지정 가능: all, external, deep-link, "
-            "web-content, file-import, push, server-response, network. 기본값은 all.",
+            help="우선 조사할 공격 표면. 여러 번 지정 가능: all, exported-api, jni, "
+            "file-parse, network, ipc, device, cli-env. 기본값은 all.",
         ),
     ] = None,
     restart: Annotated[
@@ -517,6 +546,13 @@ def review(
         if recheck["full_recheck_kinds"]:
             kinds = ", ".join(recheck["full_recheck_kinds"])
             typer.echo(f"  미탐률이 기준을 넘어 전체를 다시 검토한 종류: {kinds}")
+    if summary.crosscheck is not None:
+        cross = summary.crosscheck
+        results = ", ".join(f"{k} {v:,}건" for k, v in sorted(cross["by_result"].items()))
+        typer.echo(
+            f"교차 확인: 작업 {cross['done']:,}/{cross['work_units']:,}개 완료, "
+            f"끝내 실패 {cross['failed']:,}개" + (f" ({results})" if results else "")
+        )
     typer.echo(f"커버리지: {cov.percent:.1f}% (완료 {cov.done_units} / 전체 {cov.total_units})")
     if usage:
         typer.echo(_usage_line(usage))
@@ -606,6 +642,15 @@ def escalate(
         f"이번 실행: 새로 계획한 작업 {summary.planned}개, 완료한 작업 {summary.completed}개, "
         f"실패한 시도 {summary.failed_attempts}회, 나눈 작업 {summary.split}개"
     )
+    for problem in summary.control_problems:
+        typer.echo(f"통제 인자 명세에서 받지 않은 항목: {problem}", err=True)
+    if summary.bundle_plan:
+        plan = summary.bundle_plan
+        typer.echo(
+            f"묶음 계획: 묶음 {plan['bundles']:,}개, 발견 {plan['findings']:,}건, 발견 하나가 "
+            f"실린 평균 횟수 {plan['average_repeat']:.2f}회, 진입점 후보에서 닿지 않은 발견 "
+            f"{plan['unassigned']:,}건"
+        )
     typer.echo(f"라운드: {summary.round}")
     if summary.finish_reason:
         typer.echo(f"탐색 종료 사유: {summary.finish_reason}")
@@ -669,6 +714,11 @@ def _chain_counts(project) -> list[str]:
                 f"  {row['status']} | 발생 가능성 {row['likelihood']} | 영향 {row['impact']}: "
                 f"{row['n']}건"
             )
+    if total:
+        from sat.escalate.status import counts
+
+        standing = counts(store.list_chains())["by_standing"]
+        lines.append("  공격자 구분: " + ", ".join(f"{k} {v}건" for k, v in standing.items()))
     solo = store.query(
         "SELECT likelihood, impact, COUNT(*) AS n FROM assessments "
         "GROUP BY likelihood, impact ORDER BY likelihood, impact"
@@ -698,6 +748,18 @@ def chains(name: str, root: RootOption = None) -> None:
         )
         typer.echo(f"  가설: {chain.hypothesis}")
         typer.echo(f"  공격자 전제: {', '.join(chain.attacker_model)}")
+        if chain.attacker_standing is not None:
+            typer.echo(f"  공격자 구분: {chain.attacker_standing}")
+        if chain.controller is not None:
+            typer.echo(f"  출발 값을 정하는 쪽: {chain.controller.who}")
+        for assumption in chain.caller_assumptions:
+            state = f"풀림({assumption.resolution})" if assumption.resolved else "풀리지 않음"
+            typer.echo(
+                f"  호출자 가정 [{assumption.kind}] {state}: {assumption.function}의 "
+                f"{assumption.position} ({assumption.extent})"
+            )
+        if chain.policy_scope is not None:
+            typer.echo(f"  제보 범위: {chain.policy_scope.scope} ({chain.policy_scope.reason})")
         for number, link in enumerate(chain.links, start=1):
             mark = "확인함" if link.verified else "확인하지 못함"
             typer.echo(f"  고리 {number}: {link.finding_id} ({mark}) → {link.gains}")

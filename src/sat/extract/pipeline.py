@@ -52,6 +52,15 @@ def _silent(_: str) -> None:
 
 # 추출기가 만드는 요청의 중복 방지 키 접두사. 추출을 다시 돌릴 때 대기 중인 요청과 맞춘다.
 EXTRACTOR_REQUEST_PREFIXES = ("tool:", "native-scope:")
+# 추출 뒤의 분석이 만드는 요청: 구성요소 후보, 칸이 많은 표, 인식되지 않은 코드, 작성 언어,
+# 원문을 얻지 못한 함수.
+ANALYSIS_REQUEST_PREFIXES = (
+    "components:",
+    "big-tables:",
+    "unrecognized:",
+    "language:",
+    "no-source:",
+)
 # 대상을 정하는 단계가 만드는 요청. 이 단계는 추출기를 바꾸어 돌려도 늘 돈다.
 TARGET_REQUEST_PREFIXES = ("packer:", "unsupported:")
 
@@ -117,6 +126,7 @@ def _apply(project: Project, ctx: ExtractContext, name: str, result: ExtractionR
                 options=draft.options,
                 error_text=draft.error_text,
                 dedupe_key=draft.dedupe_key,
+                affected_units=draft.affected_units,
             )
         store.log_event(
             "extractor_finished",
@@ -128,74 +138,122 @@ def _apply(project: Project, ctx: ExtractContext, name: str, result: ExtractionR
 def _analyze(
     project: Project,
     summary: ExtractionSummary,
+    decisions: dict[str, str],
     *,
     units_changed: bool,
     progress: Progress = _silent,
-) -> None:
-    """추출 뒤의 분석: 분류, 호출 그래프, 경계 코드, 층, 앱 지도, 알려진 취약점 대조.
+) -> set[str]:
+    """추출 뒤의 분석: 호출 그래프, 구성요소, 분류, 경계 코드, 층, 진입점 후보, 바이너리 지도,
+    알려진 취약점 조회.
 
-    모두 결정적이며 LLM을 쓰지 않는다. 다시 실행하면 설정의 변경이 반영된다 (SCP-08).
+    모두 결정적이며 LLM을 쓰지 않는다. 다시 실행하면 설정의 변경이 반영된다 (SCP-08). 이번에 낸
+    요청의 중복 방지 키를 돌려준다.
     """
-    from sat.extract.appmap import build_app_map
+    from sat.extract.binmap import build_bin_map, skipped_binaries
     from sat.extract.boundary import select_boundary
-    from sat.extract.callgraph import assign_layers, build_call_graph
-    from sat.extract.classify import classify_units
-    from sat.extract.obfuscated import analyze_obfuscated, approved_exclusions
+    from sat.extract.callgraph import (
+        CALLGRAPH_SCHEME,
+        META_CALLGRAPH_SCHEME,
+        assign_layers,
+        build_call_graph,
+    )
+    from sat.extract.classify import (
+        classify_units,
+        no_source_requests,
+        runtime_units,
+        settle_inner_functions,
+    )
+    from sat.extract.components import identify_components
+    from sat.extract.entrypoints import describe, find_entry_candidates
     from sat.extract.osv import match_known_vulnerabilities
 
     store = project.store
+    drafts = []
     has_edges = store.scalar("SELECT COUNT(*) FROM call_edges") > 0
-    if units_changed or not has_edges:
+    # 만드는 방식이 바뀌면 단위가 그대로여도 다시 만든다. 호출 목록이 검증의 기준이기 때문이다.
+    current = store.get_meta(META_CALLGRAPH_SCHEME) == CALLGRAPH_SCHEME
+    if units_changed or not has_edges or not current:
         progress("호출 그래프를 만든다")
         graph = build_call_graph(project)
+        store.set_meta(META_CALLGRAPH_SCHEME, CALLGRAPH_SCHEME)
+        kinds = ", ".join(f"{kind} {count:,}개" for kind, count in sorted(graph.by_kind.items()))
         summary.notes.append(
-            f"[호출 그래프] 호출이 있는 단위 {graph.units_with_calls}개, "
-            f"호출 관계 {graph.edges}개, "
-            f"호출을 뽑을 수 없는 단위 {graph.units_without_extraction}개"
+            f"[호출 그래프] 호출이 있는 단위 {graph.units_with_calls:,}개, "
+            f"호출 관계 {graph.edges:,}개 ({kinds}), 연결용 함수를 건너 이은 호출 "
+            f"{graph.thunks_folded:,}개, 호출을 뽑을 수 없는 단위 "
+            f"{graph.units_without_extraction:,}개"
         )
-    # 이름이 줄여진 서드파티의 후보를 호출 관계로 가린다. 제외는 사용자가 승인한 것만 한다.
+    progress("런타임 코드와 구성요소를 가린다")
+    runtime = runtime_units(project)
+    found = identify_components(project, decisions, set(runtime))
+    drafts += found.requests
+    summary.notes += [f"[구성요소] {note}" for note in found.notes]
     progress("검토 단위를 분류하고 경계 코드를 고른다")
-    candidates = analyze_obfuscated(project)
-    if candidates:
-        approved = approved_exclusions(project)
-        by_tier = {tier: sum(c.units for c in candidates if c.tier == tier) for tier in (1, 2, 3)}
+    settled = settle_inner_functions(project)
+    if settled:
         summary.notes.append(
-            f"[난독화된 서드파티] 후보 패키지 {len(candidates)}개 (단위: 1단 {by_tier[1]}개, "
-            f"2단 {by_tier[2]}개, 3단 {by_tier[3]}개). 제외를 승인받은 패키지 {len(approved)}개"
+            f"[분류] 다른 함수의 범위 안에 있어 따로 함수가 되지 못한 주소 {settled:,}개를 "
+            "그 함수의 단위에 맡기고 `중복`으로 제외했다"
         )
-    classified = classify_units(project)
+    drafts += no_source_requests(project, decisions)
+    skip = skipped_binaries(project, decisions)
+    classified = classify_units(project, decisions, runtime, skip)
     boundary = select_boundary(project)
-    if boundary.removed:
-        classified = classify_units(project)
+    if boundary.total or boundary.removed:
+        classified = classify_units(project, decisions, runtime, skip)
+    drafts += classified.requests
     layers = assign_layers(project)
     summary.notes.append(
-        f"[분류] 검토 대상 {classified.in_scope}개, 서드파티 {classified.third_party}개, "
-        f"보일러플레이트 {classified.boilerplate}개, 검토하지 않기로 한 코드 종류 "
-        f"{classified.not_selected}개, 경계 코드 "
-        f"{boundary.exported_component_units + boundary.called_method_units}개 "
-        f"(공개 컴포넌트 {boundary.exported_component_units}, 직접 호출 "
-        f"{boundary.called_method_units}), 층 {layers}개"
+        f"[분류] {classified.text()} (경계 코드: 내보낸 함수 {boundary.exported_units:,}개, "
+        f"자체 코드가 직접 부르는 함수 {boundary.called_units:,}개), 층 {layers}개"
     )
-    progress("앱 지도를 만들고 알려진 취약점을 대조한다")
-    build_app_map(project)
+    summary.notes += [f"[분류] {note}" for note in classified.notes]
+    progress("진입점 후보를 뽑는다")
+    entries = find_entry_candidates(project)
+    store.set_meta("entry_unknowns", entries.unknowns)
+    summary.notes += [f"[진입점 후보] {line}" for line in describe(entries)]
+    for binary_id, reasons in sorted(entries.unknowns.items()):
+        summary.notes += [f"[진입점 후보] {binary_id}: {reason}" for reason in reasons]
+    progress("바이너리 지도를 만들고 알려진 취약점을 조회한다")
     vulns = match_known_vulnerabilities(project)
     if vulns.error:
         summary.notes.append(
-            f"[알려진 취약점] 버전이 식별된 라이브러리 {vulns.libraries}개. "
+            f"[알려진 취약점] 버전이 식별된 구성요소 {vulns.libraries}개. "
             f"OSV 서버 조회에 실패함 ({vulns.error})"
         )
     elif vulns.request is not None:
         summary.notes.append(
-            f"[알려진 취약점] 버전이 식별된 라이브러리 {vulns.libraries}개. "
+            f"[알려진 취약점] 버전이 식별된 구성요소 {vulns.libraries}개. "
             "취약점 데이터가 없어 요청을 만듦"
         )
     elif vulns.source:
+        states = ", ".join(f"{state} {count}개" for state, count in vulns.states.items())
         summary.notes.append(
-            f"[알려진 취약점] 라이브러리 {vulns.libraries}개를 대조해 ({vulns.source}, "
-            f"기록 {vulns.records}건) {vulns.registered}건을 새로 등록함"
+            f"[알려진 취약점] 구성요소 {vulns.libraries}개를 조회해 ({vulns.source}, "
+            f"기록 {vulns.records}건) {vulns.registered}건을 새로 등록함. 구성요소별 상태: {states}"
+        )
+    elif vulns.skipped:
+        summary.notes.append(
+            f"[알려진 취약점] 조회할 수 있는 구성요소가 없다 (조회하지 않은 구성요소 "
+            f"{vulns.skipped}개: 승인 전이거나 저장소·버전을 모른다)"
         )
     if vulns.withdrawn:
         summary.notes.append(f"요청 {vulns.withdrawn}을 거두었다 (사정이 없어짐)")
+    bin_map = build_bin_map(project, decisions)
+    drafts += bin_map.requests
+    summary.notes += [f"[바이너리 지도] {note}" for note in bin_map.notes]
+    with store.transaction():
+        for draft in drafts:
+            project.requests.create(
+                type=draft.type,
+                reason=draft.reason,
+                todo=draft.todo,
+                options=draft.options,
+                error_text=draft.error_text,
+                dedupe_key=draft.dedupe_key,
+                affected_units=draft.affected_units,
+            )
+    return {draft.dedupe_key for draft in drafts}
 
 
 def run_extraction(
@@ -234,6 +292,7 @@ def run_extraction(
                 options=draft.options,
                 error_text=draft.error_text,
                 dedupe_key=draft.dedupe_key,
+                affected_units=draft.affected_units,
             )
     ctx = ExtractContext(
         project_dir=project.directory,
@@ -266,14 +325,17 @@ def run_extraction(
         summary.notes += [f"[{extractor.name}] {note}" for note in result.notes]
         total_added += added
     prefixes = TARGET_REQUEST_PREFIXES + (EXTRACTOR_REQUEST_PREFIXES if sync_requests else ())
+    if analyze:
+        emitted |= _analyze(
+            project, summary, decisions, units_changed=bool(total_added), progress=progress
+        )
+        prefixes += ANALYSIS_REQUEST_PREFIXES
     if prefixes:
         # 이번에 다시 내지 않은 요청은 사정이 없어진 것이므로 거둔다.
         for key, request_id in sorted(project.requests.pending_keys().items()):
             if key.startswith(prefixes) and key not in emitted:
                 project.requests.withdraw(request_id)
                 summary.notes.append(f"요청 {request_id}을 거두었다 (사정이 없어짐)")
-    if analyze:
-        _analyze(project, summary, units_changed=bool(total_added), progress=progress)
     if total_added:
         # 단위가 늘면 재진입 규칙을 적용한다 (COV-08, OPS-03).
         stages.on_denominator_grew(project.store, total_added)

@@ -62,9 +62,60 @@ class ReviewConfig(_Section):
     # 정적으로 얻을 수 없는 코드의 자료 공급 요청에 이 시간(초) 동안 응답이 없으면
     # `공급하지 않음`으로 닫는다. 비우면 사용자의 응답을 끝까지 기다린다.
     unobtained_default_seconds: int | None = Field(default=60, ge=0)
+    # REV-04: 디스어셈블리를 함께 싣는 청크와 디스어셈블리 대체 단위의 상한.
+    asm_chunk_max_lines: int = Field(default=600, ge=1)
+    asm_chunk_max_chars: int = Field(default=36_000, ge=1)
+    # REV-27: 디스어셈블리를 처음부터 모든 청크에 싣는다. 기본은 교차 확인이며 꺼짐이다.
+    attach_asm: bool = False
+    # REV-27: 교차 확인 작업 하나에 싣는 원문(의사코드와 디스어셈블리)의 줄 수 상한.
+    crosscheck_max_lines: int = Field(default=1500, ge=1)
+    # REV-31: 분류의 갈래를 바꾼다. 분류 이름 → `직접 치명`, `조력`, `그 밖`.
+    tier_overrides: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("tier_overrides")
+    @classmethod
+    def _known_tiers(cls, value: dict[str, str]) -> dict[str, str]:
+        unknown = sorted({tier for tier in value.values() if tier not in TIERS})
+        if unknown:
+            raise ValueError(
+                f"모르는 갈래이다: {', '.join(unknown)}. 쓸 수 있는 값은 {', '.join(TIERS)}이다"
+            )
+        return value
+
     pilot_ratio: float = Field(default=0.01, gt=0, le=1)
     recheck_ratio: float = Field(default=0.05, ge=0, le=1)
     miss_rate_threshold: float = Field(default=0.10, ge=0, le=1)
+
+
+# SRF-03: 공격자 전제. `sat.models.records.AttackerModel`과 같아야 한다 (시험이 대조한다).
+ATTACKER_MODELS = (
+    "원격 입력 제공자",
+    "인접 네트워크의 기기",
+    "네트워크 중간자",
+    "같은 기기의 낮은 권한 프로세스",
+    "앱 계층에서 값을 넘기는 쪽",
+    "물리 접근",
+    "권한 없는 사용자 공간 프로세스",
+    "장치 접근 권한을 가진 프로세스",
+    "연결된 주변 장치",
+)
+TIERS = ("직접 치명", "조력", "그 밖")
+# SRF-17: 보고할 만한 공격자의 기본 목록.
+DEFAULT_REPORTABLE_ATTACKERS = (
+    "원격 입력 제공자",
+    "인접 네트워크의 기기",
+    "네트워크 중간자",
+    "같은 기기의 낮은 권한 프로세스",
+    "권한 없는 사용자 공간 프로세스",
+    "연결된 주변 장치",
+)
+# SRF-06: 신뢰 주체의 기본 목록.
+DEFAULT_TRUSTED_PARTIES = (
+    "제작사의 서버(업데이트 서버 포함)",
+    "서명이 검증된 구성요소",
+    "관리자 권한의 프로세스",
+    "계약대로 부르는 호출자",
+)
 
 
 class EscalateConfig(_Section):
@@ -95,10 +146,29 @@ class EscalateConfig(_Section):
     # 등급이 높은 체인부터 고르고, 넘는 것은 하지 않고 이력에 남긴다.
     escalate_max_per_round: int = Field(default=12, ge=0)
     missing_max_per_round: int = Field(default=12, ge=0)
+    # ESC-28: 발견 하나가 묶음에 실린 평균 횟수가 이것을 넘으면 시작하기 전에 묻는다.
+    bundle_repeat_threshold: float = Field(default=2.0, ge=1)
+    # SRF-17: 보고할 만한 공격자의 목록. SRF-03의 공격자 전제 가운데 고른다.
+    reportable_attackers: tuple[str, ...] = DEFAULT_REPORTABLE_ATTACKERS
+    # SRF-06: 신뢰 주체의 목록. 워커의 판정 기준에 그대로 실린다.
+    trusted_parties: tuple[str, ...] = DEFAULT_TRUSTED_PARTIES
+    # SRF-06: 공격자로 다룰 신뢰 주체 (공급망을 위협으로 보는 경우). 보고서에 적힌다.
+    trusted_as_attacker: tuple[str, ...] = ()
     # WRK-06: 이 단계의 워커만 웹 검색을 쓴다. `cached`는 OpenAI가 관리하는 색인만 보고
     # 바깥의 웹에 접속하지 않으므로, 앱에서 나온 주소로 요청이 나가지 않는다.
     # 바깥에 접속하는 방식(`live`, `indexed`)은 고를 수 없게 둔다 (P-8, NFR-07).
     web_search: Literal["disabled", "cached"] = "cached"
+
+    @field_validator("reportable_attackers")
+    @classmethod
+    def _known_attackers(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        unknown = [name for name in value if name not in ATTACKER_MODELS]
+        if unknown:
+            raise ValueError(
+                f"모르는 공격자 전제이다: {', '.join(unknown)}. "
+                f"쓸 수 있는 값은 {', '.join(ATTACKER_MODELS)}이다"
+            )
+        return value
 
 
 class ReportConfig(_Section):
@@ -121,47 +191,38 @@ class ReportConfig(_Section):
     query_check_count: int = Field(default=3, ge=1)
 
 
-# 설정에 적는 짧은 이름 → 레코드에 쓰는 코드 종류의 이름.
-CODE_KIND_NAMES = {
-    "java": "Java 수준 소스",
-    "smali": "저수준 표현",
-    "native": "네이티브 의사코드",
-    "managed": "관리 코드",
-    "script": "스크립트",
-    "config": "설정 파일",
-}
-
-
 class ScopeConfig(_Section):
-    """EXT-08, SCP-07."""
+    """검토 범위 (TGT-08, SCP-07, SCP-08, SCP-13, SCP-14, SRF-10)."""
 
     representative_abi: str = "arm64-v8a"
+    # SCP-07: 검토에서 뺄 함수 이름의 패턴. `검토하지 않기로 한 범위`로 제외하고 보고서에 남는다.
     exclude_patterns: tuple[str, ...] = ()
-    # SCP-13: 서드파티 기본 목록에 더하거나 덮어쓰는 항목.
+    # SCP-13: 통째로 공개 라이브러리인 대상의 파일 이름 패턴. 기본 목록에 더하거나 덮어쓴다.
     third_party_native: tuple[str, ...] = ()
     own_native: tuple[str, ...] = ()
-    third_party_packages: tuple[str, ...] = ()
-    own_packages: tuple[str, ...] = ()
-    # Objective-C 클래스 이름의 패턴. 앱 본체에 함께 링크된 라이브러리를 가려낸다.
-    third_party_objc: tuple[str, ...] = ()
-    own_objc: tuple[str, ...] = ()
-    # 검토할 코드 종류. 비우면 모두 검토한다. 큰 앱에서 Java 쪽만 먼저 볼 때처럼 쓴다.
-    # 쓸 수 있는 값: java, smali, native, managed, script, config. 빠진 종류의 코드는 읽지 않고
-    # `검토하지 않기로 한 코드 종류`로 제외하며, 보고서의 한계에 적는다.
-    review_code_kinds: tuple[str, ...] = ()
-    # S2에서는 모든 코드를 읽되, 선택한 외부 입력 경로를 진입점 조사와 S3 체인 구성에서 우선한다.
-    # all, external, deep-link, web-content, file-import, push, server-response, network.
+    # SCP-05, SCP-13: 런타임 코드의 이름 패턴. 기본 목록에 더한다.
+    runtime_names: tuple[str, ...] = ()
+    # SCP-17: 승인한 구성요소 가운데 검토에서 빼지 않고 모두 읽을 것의 식별자.
+    full_review_components: tuple[str, ...] = ()
+    # SCP-08: 분류의 재정의. 이 패턴의 함수는 런타임 코드나 구성요소로 보이더라도 자체 코드로 둔다.
+    own_functions: tuple[str, ...] = ()
+    # SCP-08: 주소 범위의 재정의. `대상 이름:0x시작-0x끝`으로 적는다 (끝은 포함하지 않는다).
+    own_ranges: tuple[str, ...] = ()
+    exclude_ranges: tuple[str, ...] = ()
+    # SCP-14: 검토할 범위를 좁힌다. 비우면 모두 검토한다. 고르지 않은 단위는 읽지 않고
+    # `검토하지 않기로 한 범위`로 제외하며, 단위 수와 줄 수를 보고서의 한계에 밝힌다.
+    only_binaries: tuple[str, ...] = ()
+    only_functions: tuple[str, ...] = ()
+    only_ranges: tuple[str, ...] = ()
+    # S2에서는 모든 코드를 읽되, 선택한 경로를 진입점 조사와 S3 체인 구성에서 우선한다 (SRF-10).
+    # all, exported-api, jni, file-parse, network, ipc, device, cli-env.
     attack_surfaces: tuple[str, ...] = ("all",)
 
-    @field_validator("review_code_kinds")
+    @field_validator("own_ranges", "exclude_ranges", "only_ranges")
     @classmethod
-    def _known_kinds(cls, value: tuple[str, ...]) -> tuple[str, ...]:
-        unknown = [kind for kind in value if kind not in CODE_KIND_NAMES]
-        if unknown:
-            raise ValueError(
-                f"모르는 코드 종류이다: {', '.join(unknown)}. "
-                f"쓸 수 있는 값은 {', '.join(CODE_KIND_NAMES)}이다"
-            )
+    def _ranges(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for item in value:
+            parse_range(item)
         return value
 
     @field_validator("attack_surfaces")
@@ -179,11 +240,31 @@ class ScopeConfig(_Section):
             raise ValueError("같은 공격 표면을 두 번 고를 수 없다")
         return value
 
-    def selected_code_kinds(self) -> frozenset[str] | None:
-        """검토하기로 한 코드 종류의 이름(레코드에 쓰는 말). 모두이면 None이다."""
-        if not self.review_code_kinds:
-            return None
-        return frozenset(CODE_KIND_NAMES[kind] for kind in self.review_code_kinds)
+
+def parse_range(text: str) -> tuple[str, int, int]:
+    """`libfoo.so:0x1000-0x2000` → (대상 이름, 시작, 끝). 끝은 포함하지 않는다."""
+    name, _, span = text.rpartition(":")
+    start, _, end = span.partition("-")
+    try:
+        first, last = int(start, 16), int(end, 16)
+    except ValueError:
+        first = last = -1
+    if not name or first < 0 or last <= first:
+        raise ValueError(f"주소 범위를 읽을 수 없다: {text!r}. `대상 이름:0x시작-0x끝`으로 적는다")
+    return name, first, last
+
+
+class ExtractConfig(_Section):
+    """코드 추출의 기준값."""
+
+    # 칸이 이보다 많은 함수 포인터 표는 콜백 후보의 근거로 쓰지 않는다. 런타임이 모든 메서드를
+    # 한 표에 담는 바이너리(IL2CPP 따위)에서 모든 함수가 후보가 되는 것을 막는다. 후보는 조사의
+    # 순서에만 쓰이므로 검토 범위는 줄지 않는다. 쓰지 않은 표의 수는 추출 요약에 남는다.
+    callback_table_max_slots: int = Field(default=256, ge=1)
+    # EXT-22: 실행 영역 가운데 함수에 속하지 않는 코드의 비율이 이것을 넘으면 판단 요청을 만든다.
+    unrecognized_code_ratio: float = Field(default=0.05, ge=0, le=1)
+    # 칸이 이보다 많은 데이터 단위(함수 포인터 표)는 검토에 넣을지를 사용자에게 묻는다.
+    big_table_slots: int = Field(default=2000, ge=1)
 
 
 class ToolsConfig(_Section):
@@ -194,10 +275,15 @@ class ToolsConfig(_Section):
     ida_mcp_url: str | None = None
     ghidra_headless: str | None = None
     ida_dir: str | None = None
+    # EXT-21: 함수 하나의 디컴파일에 주는 시간(초). 넘기면 디스어셈블리로 대체한다.
+    decompile_seconds: float = Field(default=600, gt=0)
+    # 내보내는 중에 IDA 데이터베이스를 보관하는 간격(초). 0이면 함수마다 보관한다.
+    ida_checkpoint_seconds: float = Field(default=600, ge=0)
+    # IDA의 사용자 폴더를 따로 두어 사용자 플러그인이 올라오지 않게 한다.
+    ida_isolate_user_dir: bool = True
     vuln_data: str | None = None
     # SCP-10: 로컬 파일이 없을 때 OSV 서버에 물을지(`online`), 사용자에게 요청할지(`local`).
     vuln_lookup: Literal["online", "local"] = "online"
-    jadx_max_heap: str = "4g"
 
 
 class LimitsConfig(_Section):
@@ -222,6 +308,7 @@ class Config(_Section):
     escalate: EscalateConfig = EscalateConfig()
     report: ReportConfig = ReportConfig()
     scope: ScopeConfig = ScopeConfig()
+    extract: ExtractConfig = ExtractConfig()
     tools: ToolsConfig = ToolsConfig()
     limits: LimitsConfig = LimitsConfig()
     dashboard: DashboardConfig = DashboardConfig()
@@ -334,6 +421,9 @@ def _toml_value(value: Any) -> str:
         return f'"{escaped}"'
     if isinstance(value, (list, tuple)):
         return "[" + ", ".join(_toml_value(v) for v in value) + "]"
+    if isinstance(value, dict):
+        items = ", ".join(f"{_toml_value(str(k))} = {_toml_value(v)}" for k, v in value.items())
+        return "{" + (f" {items} " if items else "") + "}"
     raise TypeError(f"TOML로 쓸 수 없는 값: {value!r}")
 
 

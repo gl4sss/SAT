@@ -73,6 +73,11 @@ class UnitDraft(Record):
     line_count: int = Field(ge=1)
     native: NativeLocation | None = None
     byte_offset: int | None = Field(default=None, ge=0)
+    # 원문을 얻지 못한 단위는 추출기가 `검토 불가`로 낸다 (EXT-21). 근거를 함께 적는다.
+    scope: Scope = Scope.IN_SCOPE
+    scope_evidence: str | None = None
+    flags: list[str] = Field(default_factory=list)
+    indirect_calls: int = Field(default=0, ge=0)
 
     _relative = field_validator("bundle_path", "container_path")(check_relative_path)
 
@@ -80,6 +85,12 @@ class UnitDraft(Record):
     def _ordered(self) -> UnitDraft:
         if self.line_end < self.line_start:
             raise ValueError("line_end는 line_start보다 작을 수 없다")
+        if self.native is not None and not self.native.complete:
+            raise ValueError("네이티브 단위의 위치에 빠진 것이 있다 (부록 A.3)")
+        if self.scope not in (Scope.IN_SCOPE, Scope.UNREVIEWABLE):
+            raise ValueError("추출기는 검토 대상이나 검토 불가로만 단위를 낸다")
+        if self.scope is Scope.UNREVIEWABLE and not self.scope_evidence:
+            raise ValueError("검토 불가인 단위에는 근거가 있어야 한다")
         return self
 
 
@@ -102,6 +113,8 @@ class RequestDraft:
     options: list[str]
     dedupe_key: str
     error_text: str | None = None
+    # 응답이 `해당 항목 면제`일 때 면제되는 검토 단위 (COV-07).
+    affected_units: tuple[str, ...] = ()
 
 
 @dataclass

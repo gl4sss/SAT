@@ -18,6 +18,8 @@ from sat.models.records import (
     Assessment,
     Binary,
     Chain,
+    Component,
+    EntryCandidate,
     ExclusionReason,
     Finding,
     ReviewState,
@@ -25,7 +27,7 @@ from sat.models.records import (
     Scope,
 )
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _DDL_CALL_EDGES = """
 CREATE TABLE IF NOT EXISTS call_edges (
@@ -60,8 +62,22 @@ CREATE TABLE IF NOT EXISTS binaries (
     created_at     TEXT NOT NULL
 );
 """
+_DDL_SURFACE = """
+CREATE TABLE IF NOT EXISTS entry_candidates (
+    unit_id   TEXT PRIMARY KEY,
+    binary_id TEXT NOT NULL,
+    grp       TEXT NOT NULL,
+    data      TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS components (
+    binary_id TEXT NOT NULL,
+    name      TEXT NOT NULL,
+    data      TEXT NOT NULL,
+    PRIMARY KEY (binary_id, name)
+);
+"""
 # 판본을 하나 올릴 때 실행할 것. 판본 N의 저장소는 N번째부터 차례로 적용한다.
-_UPGRADES = {1: _DDL_CALL_EDGES, 2: _DDL_ESCALATE, 3: _DDL_BINARIES}
+_UPGRADES = {1: _DDL_CALL_EDGES, 2: _DDL_ESCALATE, 3: _DDL_BINARIES, 4: _DDL_SURFACE}
 
 _DDL = """
 CREATE TABLE meta (
@@ -410,6 +426,47 @@ class Store:
     def delete_binary(self, binary_id: str) -> None:
         with self.transaction():
             self.execute("DELETE FROM binaries WHERE binary_id = ?", [binary_id])
+
+    # ------------------------------------------------------------ 진입점 후보 (SRF-01)
+
+    def replace_entry_candidates(self, candidates: Iterable[EntryCandidate]) -> int:
+        """후보는 추출할 때마다 통째로 다시 만든다. 기계적으로 뽑은 것이라 이력이 없다."""
+        rows = [(c.unit_id, c.binary_id, c.group, c.model_dump_json()) for c in candidates]
+        with self.transaction():
+            self.execute("DELETE FROM entry_candidates")
+            self.conn.executemany(
+                "INSERT INTO entry_candidates (unit_id, binary_id, grp, data) VALUES (?, ?, ?, ?)",
+                rows,
+            )
+        return len(rows)
+
+    def list_entry_candidates(self) -> list[EntryCandidate]:
+        rows = self.query("SELECT data FROM entry_candidates ORDER BY unit_id")
+        return [EntryCandidate.model_validate_json(row["data"]) for row in rows]
+
+    def get_entry_candidate(self, unit_id: str) -> EntryCandidate | None:
+        data = self.scalar("SELECT data FROM entry_candidates WHERE unit_id = ?", [unit_id])
+        return None if data is None else EntryCandidate.model_validate_json(data)
+
+    # ------------------------------------------------------------ 구성요소 (SCP-16)
+
+    def save_component(self, component: Component) -> None:
+        with self.transaction():
+            self.execute(
+                "INSERT INTO components (binary_id, name, data) VALUES (?, ?, ?) "
+                "ON CONFLICT (binary_id, name) DO UPDATE SET data = excluded.data",
+                [component.binary_id, component.name, component.model_dump_json()],
+            )
+
+    def list_components(self) -> list[Component]:
+        rows = self.query("SELECT data FROM components ORDER BY binary_id, name")
+        return [Component.model_validate_json(row["data"]) for row in rows]
+
+    def delete_component(self, binary_id: str, name: str) -> None:
+        with self.transaction():
+            self.execute(
+                "DELETE FROM components WHERE binary_id = ? AND name = ?", [binary_id, name]
+            )
 
     # ------------------------------------------------------------ 산출물 (EXT-10)
 

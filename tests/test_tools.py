@@ -9,9 +9,9 @@ from sat.config import Config, ToolsConfig
 from sat.orchestrator.queue import BLOCKED
 from sat.userreq.requests import OPTION_EXEMPT, OPTION_FALLBACK, OPTION_RETRY
 from sat.userreq.tools import (
+    TOOL_CODEX,
     TOOL_GHIDRA,
     TOOL_IDA,
-    TOOL_JADX,
     CommandResult,
     ToolChecker,
     ToolState,
@@ -29,20 +29,20 @@ def checker(config=None, *, which=None, run=None, connect=None) -> ToolChecker:
 
 
 def test_available_command_reports_its_version():
-    status = checker().check(TOOL_JADX)
+    status = checker().check(TOOL_CODEX)
     assert status.available and status.detail == "1.5.6"
 
 
 def test_missing_command_is_not_configured():
     """REQ-04: 설정되지 않은 경우."""
-    status = checker(which=lambda name: None).check(TOOL_JADX)
+    status = checker(which=lambda name: None).check(TOOL_CODEX)
     assert status.state is ToolState.NOT_CONFIGURED
 
 
 def test_failing_command_is_a_connection_failure_with_the_output_as_is():
     """REQ-04: 연결 실패 시 오류 내용을 그대로 보여야 한다."""
-    message = "Error: JAVA_HOME is not set and no 'java' command could be found"
-    status = checker(run=lambda args: CommandResult(1, message)).check(TOOL_JADX)
+    message = "Error: could not read the configuration file"
+    status = checker(run=lambda args: CommandResult(1, message)).check(TOOL_CODEX)
     assert status.state is ToolState.CONNECTION_FAILED
     assert status.detail == message
 
@@ -101,8 +101,8 @@ def test_unavailable_tool_becomes_a_request_and_nothing_else_changes(queue, requ
 
 
 def test_fallback_is_offered_only_when_there_is_one(requests):
-    status = checker(which=lambda name: None).check(TOOL_JADX)
-    request = request_tool(requests, status, purpose="DEX 디컴파일")
+    status = checker(which=lambda name: None).check(TOOL_CODEX)
+    request = request_tool(requests, status, purpose="워커 호출")
     assert request.options == [OPTION_RETRY, OPTION_EXEMPT]
 
 
@@ -116,4 +116,4 @@ def test_repeated_checks_do_not_pile_up_requests(requests):
 
 def test_no_request_for_an_available_tool(requests):
     with pytest.raises(ValueError):
-        request_tool(requests, checker().check(TOOL_JADX), purpose="DEX 디컴파일")
+        request_tool(requests, checker().check(TOOL_CODEX), purpose="워커 호출")

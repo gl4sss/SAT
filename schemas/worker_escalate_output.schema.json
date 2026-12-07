@@ -1,16 +1,100 @@
 {
   "$defs": {
-    "AttackerModel": {
-      "description": "ESC-06.",
+    "AssumptionKind": {
+      "description": "SRF-07: 호출자 가정의 종류.",
       "enum": [
-        "같은 기기의 악성 앱",
-        "원격 서버·콘텐츠 제공자",
+        "통제 미확인",
+        "계약 위반"
+      ],
+      "title": "AssumptionKind",
+      "type": "string"
+    },
+    "AttackerModel": {
+      "description": "SRF-03의 공격자 전제.",
+      "enum": [
+        "원격 입력 제공자",
+        "인접 네트워크의 기기",
         "네트워크 중간자",
+        "같은 기기의 낮은 권한 프로세스",
+        "앱 계층에서 값을 넘기는 쪽",
         "물리 접근",
-        "악성 링크·파일을 여는 사용자"
+        "권한 없는 사용자 공간 프로세스",
+        "장치 접근 권한을 가진 프로세스",
+        "연결된 주변 장치"
       ],
       "title": "AttackerModel",
       "type": "string"
+    },
+    "CallerAssumptionDraft": {
+      "additionalProperties": false,
+      "description": "SRF-07, SRF-08.",
+      "properties": {
+        "extent": {
+          "minLength": 1,
+          "title": "Extent",
+          "type": "string"
+        },
+        "function": {
+          "minLength": 1,
+          "title": "Function",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/AssumptionKind"
+        },
+        "position": {
+          "minLength": 1,
+          "title": "Position",
+          "type": "string"
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResolutionKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resolution_evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resolution_note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Resolution Note"
+        },
+        "resolved": {
+          "title": "Resolved",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "function",
+        "position",
+        "extent",
+        "resolved",
+        "resolution",
+        "resolution_evidence",
+        "resolution_note"
+      ],
+      "title": "CallerAssumptionDraft",
+      "type": "object"
     },
     "CandidateVerdict": {
       "additionalProperties": false,
@@ -53,13 +137,26 @@
     },
     "ChainDraft": {
       "additionalProperties": false,
+      "description": "워커가 적는 체인. 상태와 공격자 구분은 워커가 적지 않는다 (ESC-26, SRF-17).\n\n핵심 필드가 형식에 맞지 않으면 응답이 불합격이다. 보조 필드(`mitigations`, `memory`,\n`affected_api`, `policy_scope`, 고리의 주소 범위, 가정을 푼 근거)는 대조에 실패하면 그\n항목만 버린다 (WRK-13).",
       "properties": {
+        "affected_api": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Affected Api",
+          "type": "array"
+        },
         "assumptions": {
           "items": {
             "type": "string"
           },
           "title": "Assumptions",
           "type": "array"
+        },
+        "attack_scenario": {
+          "minLength": 1,
+          "title": "Attack Scenario",
+          "type": "string"
         },
         "attacker_model": {
           "items": {
@@ -68,6 +165,27 @@
           "minItems": 1,
           "title": "Attacker Model",
           "type": "array"
+        },
+        "caller_assumptions": {
+          "items": {
+            "$ref": "#/$defs/CallerAssumptionDraft"
+          },
+          "title": "Caller Assumptions",
+          "type": "array"
+        },
+        "controller": {
+          "$ref": "#/$defs/ControllerClaim"
+        },
+        "cwe": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Cwe"
         },
         "dynamic_checks": {
           "items": {
@@ -109,6 +227,44 @@
           "title": "Links",
           "type": "array"
         },
+        "memory": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MemoryNote"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mitigations": {
+          "items": {
+            "$ref": "#/$defs/Mitigation"
+          },
+          "title": "Mitigations",
+          "type": "array"
+        },
+        "mitigations_note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Mitigations Note"
+        },
+        "policy_scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PolicyVerdict"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "replaces": {
           "anyOf": [
             {
@@ -137,6 +293,9 @@
         "replaces",
         "hypothesis",
         "attacker_model",
+        "attack_scenario",
+        "controller",
+        "caller_assumptions",
         "entry_surfaces",
         "links",
         "likelihood",
@@ -144,6 +303,12 @@
         "escalation_attempts",
         "dynamic_checks",
         "assumptions",
+        "mitigations",
+        "mitigations_note",
+        "memory",
+        "affected_api",
+        "policy_scope",
+        "cwe",
         "repro_draft"
       ],
       "title": "ChainDraft",
@@ -152,6 +317,28 @@
     "ChainLinkDraft": {
       "additionalProperties": false,
       "properties": {
+        "asm_end": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Asm End"
+        },
+        "asm_start": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Asm Start"
+        },
         "evidence": {
           "anyOf": [
             {
@@ -187,9 +374,41 @@
         "satisfies",
         "gains",
         "verified",
-        "evidence"
+        "evidence",
+        "asm_start",
+        "asm_end"
       ],
       "title": "ChainLinkDraft",
+      "type": "object"
+    },
+    "Controller": {
+      "description": "SRF-05: 체인의 출발 값을 정하는 쪽.",
+      "enum": [
+        "외부인",
+        "신뢰 주체",
+        "미상"
+      ],
+      "title": "Controller",
+      "type": "string"
+    },
+    "ControllerClaim": {
+      "additionalProperties": false,
+      "description": "SRF-05: 출발 값을 정하는 쪽과 그렇게 본 근거.",
+      "properties": {
+        "basis": {
+          "minLength": 1,
+          "title": "Basis",
+          "type": "string"
+        },
+        "who": {
+          "$ref": "#/$defs/Controller"
+        }
+      },
+      "required": [
+        "who",
+        "basis"
+      ],
+      "title": "ControllerClaim",
       "type": "object"
     },
     "DynamicCheck": {
@@ -215,14 +434,15 @@
       "type": "object"
     },
     "EntrySurface": {
-      "description": "체인의 출발점이 되는 값이 앱에 들어오는 외부 경로.",
+      "description": "체인의 출발 값이 대상 바이너리로 들어오는 경로.",
       "enum": [
-        "deep-link",
-        "web-content",
-        "file-import",
-        "push",
-        "server-response",
-        "network"
+        "exported-api",
+        "jni",
+        "file-parse",
+        "network",
+        "ipc",
+        "device",
+        "cli-env"
       ],
       "title": "EntrySurface",
       "type": "string"
@@ -260,6 +480,34 @@
             }
           ],
           "title": "Constraints"
+        },
+        "entry_kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Entry Kind"
+        },
+        "flows_to": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FlowsTo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/InputSource"
+          },
+          "title": "Inputs",
+          "type": "array"
         },
         "kind": {
           "$ref": "#/$defs/FindingKind"
@@ -338,6 +586,9 @@
         "capability",
         "constraints",
         "trust_assumption",
+        "inputs",
+        "flows_to",
+        "entry_kind",
         "verified",
         "unverified"
       ],
@@ -388,6 +639,43 @@
       "title": "FindingKind",
       "type": "string"
     },
+    "FlowTarget": {
+      "description": "REV-31: `조력` 갈래의 값이나 상태가 흘러가는 곳.",
+      "enum": [
+        "길이",
+        "인덱스",
+        "포인터",
+        "할당 크기",
+        "해제 시점",
+        "명령 문자열",
+        "경로",
+        "인증·권한 판단",
+        "비밀값",
+        "미상"
+      ],
+      "title": "FlowTarget",
+      "type": "string"
+    },
+    "FlowsTo": {
+      "additionalProperties": false,
+      "description": "REV-31: `조력` 갈래의 발견이 닿는 곳과 그렇게 본 근거.",
+      "properties": {
+        "basis": {
+          "minLength": 1,
+          "title": "Basis",
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/FlowTarget"
+        }
+      },
+      "required": [
+        "target",
+        "basis"
+      ],
+      "title": "FlowsTo",
+      "type": "object"
+    },
     "Graded_Impact_": {
       "additionalProperties": false,
       "properties": {
@@ -437,6 +725,70 @@
       "title": "Impact",
       "type": "string"
     },
+    "InputKind": {
+      "description": "REV-30: 전제가 기대는 값의 출처.",
+      "enum": [
+        "인자",
+        "인자가 가리키는 메모리",
+        "전역 변수",
+        "읽어 들인 외부 데이터",
+        "다른 함수의 반환값",
+        "미상"
+      ],
+      "title": "InputKind",
+      "type": "string"
+    },
+    "InputSource": {
+      "additionalProperties": false,
+      "description": "REV-30: 전제가 기대는 값 하나의 출처.\n\n`index`는 인자의 번호(1부터)이고 `인자`, `인자가 가리키는 메모리`에 적는다. `name`은 전역\n변수의 이름이거나, 값을 돌려준 함수 또는 외부 데이터를 읽어 들인 함수의 이름이다.",
+      "properties": {
+        "index": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Index"
+        },
+        "kind": {
+          "$ref": "#/$defs/InputKind"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Name"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Note"
+        }
+      },
+      "required": [
+        "kind",
+        "index",
+        "name",
+        "note"
+      ],
+      "title": "InputSource",
+      "type": "object"
+    },
     "Likelihood": {
       "description": "요구 명세서 6.1절.",
       "enum": [
@@ -446,6 +798,48 @@
         "낮음"
       ],
       "title": "Likelihood",
+      "type": "string"
+    },
+    "MemoryNote": {
+      "additionalProperties": false,
+      "description": "ESC-27: 메모리 오염을 다루는 체인의 기록.",
+      "properties": {
+        "control": {
+          "minLength": 1,
+          "title": "Control",
+          "type": "string"
+        },
+        "reach": {
+          "minLength": 1,
+          "title": "Reach",
+          "type": "string"
+        },
+        "reach_checked": {
+          "title": "Reach Checked",
+          "type": "boolean"
+        },
+        "region": {
+          "$ref": "#/$defs/MemoryRegion"
+        }
+      },
+      "required": [
+        "region",
+        "control",
+        "reach_checked",
+        "reach"
+      ],
+      "title": "MemoryNote",
+      "type": "object"
+    },
+    "MemoryRegion": {
+      "description": "ESC-27: 오염되는 대상의 종류.",
+      "enum": [
+        "스택",
+        "힙",
+        "전역",
+        "미상"
+      ],
+      "title": "MemoryRegion",
       "type": "string"
     },
     "MissingLinkDraft": {
@@ -497,6 +891,103 @@
       "title": "MissingLinkDraft",
       "type": "object"
     },
+    "Mitigation": {
+      "additionalProperties": false,
+      "description": "ESC-25: 관련 보호 기법 하나와 그것이 고리에 미치는 영향.",
+      "properties": {
+        "effect": {
+          "minLength": 1,
+          "title": "Effect",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "state": {
+          "minLength": 1,
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "state",
+        "effect"
+      ],
+      "title": "Mitigation",
+      "type": "object"
+    },
+    "PolicyRef": {
+      "additionalProperties": false,
+      "description": "범위 문서 안의 한 구간.",
+      "properties": {
+        "line_end": {
+          "minimum": 1,
+          "title": "Line End",
+          "type": "integer"
+        },
+        "line_start": {
+          "minimum": 1,
+          "title": "Line Start",
+          "type": "integer"
+        },
+        "path": {
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line_start",
+        "line_end"
+      ],
+      "title": "PolicyRef",
+      "type": "object"
+    },
+    "PolicyScope": {
+      "description": "SRF-14: 제보 범위 문서에 견준 판정.",
+      "enum": [
+        "범위 안",
+        "범위 밖",
+        "불명"
+      ],
+      "title": "PolicyScope",
+      "type": "string"
+    },
+    "PolicyVerdict": {
+      "additionalProperties": false,
+      "description": "SRF-14: 체인의 범위 판정.",
+      "properties": {
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PolicyRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "$ref": "#/$defs/PolicyScope"
+        }
+      },
+      "required": [
+        "scope",
+        "ref",
+        "reason"
+      ],
+      "title": "PolicyVerdict",
+      "type": "object"
+    },
     "PrimitiveSide": {
       "additionalProperties": false,
       "description": "REV-16, REV-21: 전제 또는 능력. 표준 태그와 설명으로 적는다.",
@@ -518,6 +1009,15 @@
       ],
       "title": "PrimitiveSide",
       "type": "object"
+    },
+    "ResolutionKind": {
+      "description": "SRF-08: 호출자 가정을 푼 근거의 종류.",
+      "enum": [
+        "주어진 전제",
+        "확인된 호출자"
+      ],
+      "title": "ResolutionKind",
+      "type": "string"
     },
     "SoloAssessment": {
       "additionalProperties": false,

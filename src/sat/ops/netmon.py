@@ -28,8 +28,9 @@ META_LOG = "network_log"
 META_CHECK = "network_check"
 # 시스템이 스스로 통신하는 상대 (NFR-07). 대상의 목록과 겹치면 가려낼 수 없다고 알린다.
 ALLOWED_SUFFIXES = ("openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com", "osv.dev")
+# 의사코드(.c), 디스어셈블리(.s), 문자열 표(.tsv)가 대상의 주소가 드러나는 곳이다.
 TEXT_SUFFIXES = {
-    ".java", ".smali", ".js", ".json", ".xml", ".c", ".cs", ".txt", ".html", ".properties",
+    ".c", ".s", ".h", ".tsv", ".json", ".txt", ".xml", ".js", ".cs", ".html", ".properties",
 }  # fmt: skip
 MAX_FILE_BYTES = 8 * 1024 * 1024
 

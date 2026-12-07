@@ -2,8 +2,59 @@
   "$defs": {
     "NativeLocation": {
       "additionalProperties": false,
-      "description": "EVD-03.",
+      "description": "EVD-03, 부록 A.3.\n\n`library` 뒤의 셋은 AAA에서 온 것이다. 그 아래는 SAT의 추출기가 채운다. 추출기가 만든\n단위에는 모두 있어야 한다(`UnitDraft`가 강제한다). 앞서 만든 레코드를 읽을 수 있도록\n여기서는 없어도 받는다.",
       "properties": {
+        "asm_line_end": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asm Line End"
+        },
+        "asm_line_start": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asm Line Start"
+        },
+        "asm_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asm Path"
+        },
+        "binary_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Binary Sha256"
+        },
         "file_offset": {
           "minimum": 0,
           "title": "File Offset",
@@ -13,6 +64,67 @@
           "minLength": 1,
           "title": "Library",
           "type": "string"
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mode"
+        },
+        "section": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Section"
+        },
+        "section_offset": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Section Offset"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Size"
+        },
+        "source_kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "virtual_address": {
           "minimum": 0,
@@ -27,6 +139,16 @@
       ],
       "title": "NativeLocation",
       "type": "object"
+    },
+    "SourceKind": {
+      "description": "네이티브 검토 단위의 원문이 무엇인지 (부록 A.3).",
+      "enum": [
+        "의사코드",
+        "디스어셈블리 대체",
+        "데이터"
+      ],
+      "title": "SourceKind",
+      "type": "string"
     }
   },
   "additionalProperties": false,

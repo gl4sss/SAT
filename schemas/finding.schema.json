@@ -1,5 +1,54 @@
 {
   "$defs": {
+    "CrossCheck": {
+      "additionalProperties": false,
+      "description": "REV-27: 발견 하나를 디스어셈블리로 교차 확인한 결과.",
+      "properties": {
+        "address": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Address"
+        },
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "result": {
+          "$ref": "#/$defs/CrossResult"
+        },
+        "work_unit_id": {
+          "minLength": 1,
+          "title": "Work Unit Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result",
+        "reason",
+        "work_unit_id"
+      ],
+      "title": "CrossCheck",
+      "type": "object"
+    },
+    "CrossResult": {
+      "description": "REV-27: 교차 확인의 결과.",
+      "enum": [
+        "일치",
+        "어긋남",
+        "가릴 수 없음"
+      ],
+      "title": "CrossResult",
+      "type": "string"
+    },
     "FindingKind": {
       "enum": [
         "부실 코드",
@@ -19,14 +68,156 @@
       "title": "FindingStatus",
       "type": "string"
     },
+    "FlowTarget": {
+      "description": "REV-31: `조력` 갈래의 값이나 상태가 흘러가는 곳.",
+      "enum": [
+        "길이",
+        "인덱스",
+        "포인터",
+        "할당 크기",
+        "해제 시점",
+        "명령 문자열",
+        "경로",
+        "인증·권한 판단",
+        "비밀값",
+        "미상"
+      ],
+      "title": "FlowTarget",
+      "type": "string"
+    },
+    "FlowsTo": {
+      "additionalProperties": false,
+      "description": "REV-31: `조력` 갈래의 발견이 닿는 곳과 그렇게 본 근거.",
+      "properties": {
+        "basis": {
+          "minLength": 1,
+          "title": "Basis",
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/FlowTarget"
+        }
+      },
+      "required": [
+        "target",
+        "basis"
+      ],
+      "title": "FlowsTo",
+      "type": "object"
+    },
+    "InputKind": {
+      "description": "REV-30: 전제가 기대는 값의 출처.",
+      "enum": [
+        "인자",
+        "인자가 가리키는 메모리",
+        "전역 변수",
+        "읽어 들인 외부 데이터",
+        "다른 함수의 반환값",
+        "미상"
+      ],
+      "title": "InputKind",
+      "type": "string"
+    },
+    "InputSource": {
+      "additionalProperties": false,
+      "description": "REV-30: 전제가 기대는 값 하나의 출처.\n\n`index`는 인자의 번호(1부터)이고 `인자`, `인자가 가리키는 메모리`에 적는다. `name`은 전역\n변수의 이름이거나, 값을 돌려준 함수 또는 외부 데이터를 읽어 들인 함수의 이름이다.",
+      "properties": {
+        "index": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Index"
+        },
+        "kind": {
+          "$ref": "#/$defs/InputKind"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "InputSource",
+      "type": "object"
+    },
     "KnownVuln": {
       "additionalProperties": false,
       "description": "SCP-11.",
       "properties": {
+        "binary_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Binary Id"
+        },
+        "component": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Component"
+        },
         "library": {
           "minLength": 1,
           "title": "Library",
           "type": "string"
+        },
+        "patch_checked": {
+          "default": false,
+          "title": "Patch Checked",
+          "type": "boolean"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Repo"
         },
         "version": {
           "minLength": 1,
@@ -129,8 +320,59 @@
     },
     "NativeLocation": {
       "additionalProperties": false,
-      "description": "EVD-03.",
+      "description": "EVD-03, 부록 A.3.\n\n`library` 뒤의 셋은 AAA에서 온 것이다. 그 아래는 SAT의 추출기가 채운다. 추출기가 만든\n단위에는 모두 있어야 한다(`UnitDraft`가 강제한다). 앞서 만든 레코드를 읽을 수 있도록\n여기서는 없어도 받는다.",
       "properties": {
+        "asm_line_end": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asm Line End"
+        },
+        "asm_line_start": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asm Line Start"
+        },
+        "asm_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asm Path"
+        },
+        "binary_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Binary Sha256"
+        },
         "file_offset": {
           "minimum": 0,
           "title": "File Offset",
@@ -140,6 +382,67 @@
           "minLength": 1,
           "title": "Library",
           "type": "string"
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mode"
+        },
+        "section": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Section"
+        },
+        "section_offset": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Section Offset"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Size"
+        },
+        "source_kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "virtual_address": {
           "minimum": 0,
@@ -221,6 +524,26 @@
       ],
       "title": "PrimitiveSide",
       "type": "object"
+    },
+    "SourceKind": {
+      "description": "네이티브 검토 단위의 원문이 무엇인지 (부록 A.3).",
+      "enum": [
+        "의사코드",
+        "디스어셈블리 대체",
+        "데이터"
+      ],
+      "title": "SourceKind",
+      "type": "string"
+    },
+    "Tier": {
+      "description": "부록 B.4: 분류의 갈래. 오케스트레이터가 분류에서 정한다 (REV-31).",
+      "enum": [
+        "직접 치명",
+        "조력",
+        "그 밖"
+      ],
+      "title": "Tier",
+      "type": "string"
     }
   },
   "additionalProperties": false,
@@ -254,6 +577,40 @@
       "default": null,
       "title": "Constraints"
     },
+    "cross_check": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CrossCheck"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "entry_kind": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Entry Kind"
+    },
+    "flows_to": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FlowsTo"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "group_id": {
       "anyOf": [
         {
@@ -270,6 +627,13 @@
       "pattern": "^F-\\d{6}$",
       "title": "Id",
       "type": "string"
+    },
+    "inputs": {
+      "items": {
+        "$ref": "#/$defs/InputSource"
+      },
+      "title": "Inputs",
+      "type": "array"
     },
     "kind": {
       "$ref": "#/$defs/FindingKind"
@@ -345,6 +709,17 @@
       ],
       "default": null,
       "title": "Status Reason"
+    },
+    "tier": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Tier"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "trust_assumption": {
       "anyOf": [

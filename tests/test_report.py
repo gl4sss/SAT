@@ -58,11 +58,11 @@ from sat.review.run import start_run
 from sat.userreq.requests import OPTION_EXEMPT
 from sat.worker.codex import Usage, WorkerResult
 
-REPRO = "실행하지 않은 초안이다. 링크를 열어 페이지가 로드되는지 본다."
+REPRO = "실행하지 않은 초안이다. 길이 칸을 키운 패킷을 보내 프로세스가 죽는지 본다."
 # 알려진 키의 꼴을 시험하는 지어낸 값. 저장소의 비밀값 검사에 걸리지 않게 나누어 적는다.
 FAKE_CLOUD_KEY = "AK" + "IA" + "ABCDEFGHIJKLMNOP"
 LIMITS = (
-    "정적 검토만 수행했다. 앱이 통신하는 서버와는 통신하지 않았다. "
+    "정적 검토만 수행했다. 대상이 통신하는 서버와는 통신하지 않았다. "
     "미확보 코드는 없다. 면제된 검토 불가 항목은 없다."
 )
 
@@ -196,7 +196,7 @@ def test_export_writes_records_schemas_and_the_guide(project):
     assert SCHEMAS["chain"].model_validate_json(chain.read_text(encoding="utf-8")).id == "C-000001"
     assert (evidence / "schemas" / "finding.schema.json").is_file()
     index = (evidence / RECORDS_DIR / "chains-index.jsonl").read_text(encoding="utf-8")
-    assert json.loads(index)["finding_ids"][0] == project.ids["link"]
+    assert json.loads(index)["finding_ids"][0] == project.ids["header"]
     guide = (evidence / GUIDE).read_text(encoding="utf-8")
     for part in ("디렉터리 구조", "ID 체계", "레코드 형식", "찾아가는 방법", "발견 5건"):
         assert part in guide
@@ -241,15 +241,15 @@ def test_removed_records_leave_the_bundle(project):
 # ---------------------------------------------------------------- 자료와 프롬프트 (T4-02)
 
 
+SECRET_LINE = '  static const char *KEY = "demo-secret-0123456789abcdef";'
+
+
 def add_secret_finding(project) -> str:
     """비밀값이 든 줄을 지어내 원문에 더하고, 그 줄의 발견을 등록한다."""
-    path = project.directory / "evidence" / esc.path_of("Orphan")
-    path.write_text(
-        "package a;\nclass Orphan {\n    void x(String s) { }\n"
-        '    static final String KEY = "demo-secret-0123456789abcdef";\n}\n',
-        encoding="utf-8",
-    )
-    line = '    static final String KEY = "demo-secret-0123456789abcdef";'
+    path = project.directory / "evidence" / esc.path_of("debug")
+    head = "\n".join(esc.FILES["debug"].split("\n")[:3])
+    path.write_text(f"{head}\n{SECRET_LINE}\n}}\n", encoding="utf-8")
+    line = SECRET_LINE
     store = project.store
     finding = Finding(
         id=store.next_id("F"),
@@ -258,14 +258,14 @@ def add_secret_finding(project) -> str:
         location=[
             make_location(
                 line,
-                bundle_path=esc.path_of("Orphan"),
+                bundle_path=esc.path_of("debug"),
                 line_start=4,
                 line_end=4,
                 symbol=esc.UNITS[8][3],
             )
         ],
         rationale="키가 코드에 들어 있다.",
-        precondition=PrimitiveSide(tag="기타", text="앱 파일을 얻는다"),
+        precondition=PrimitiveSide(tag="기타", text="바이너리 파일을 얻는다"),
         capability=PrimitiveSide(tag="기타", text="키를 얻는다"),
         verified=["원문에서 확인함"],
         unverified=[],
@@ -354,7 +354,7 @@ def test_wrong_numbers_and_unknown_ids_fail(project):
 
 
 def test_line_references_list_numbers_and_ids_are_not_counted_as_figures(project):
-    body = "1. `WebHost.java` 987행과 990-995행을 본다.\n2. F-000002를 본다."
+    body = "1. `packet.c` 987행과 990-995행을 본다.\n2. F-000002를 본다."
     assert check(project, good(project, **{"부실 코드": body})).ok
 
 
@@ -374,41 +374,41 @@ def test_structure_limits_and_style_are_checked(project):
 
 def test_quotes_are_compared_with_the_source(project):
     """RPT-10."""
-    line = esc.FILES["Main"].split("\n")[3]
-    cited = {"bundle_path": esc.path_of("Main"), "line_start": 4, "line_end": 4, "snippet": line}
-    body = f"다음과 같다.\n\n```java\n{line}\n```"
+    line = esc.FILES["recv"].split("\n")[5]
+    cited = {"bundle_path": esc.path_of("recv"), "line_start": 6, "line_end": 6, "snippet": line}
+    body = f"다음과 같다.\n\n```c\n{line}\n```"
     assert check(project, good(project, **{"부실 코드": body}), cited_snippets=[cited]).ok
     assert "`cited_snippets`에 없다" in check(project, good(project, **{"부실 코드": body})).error
-    changed = cited | {"snippet": "new WebHost().open(other);"}
+    changed = cited | {"snippet": "  read(fd, other, 0x400uLL);"}
     assert (
         "원문과 다르다"
         in check(project, good(project, **{"부실 코드": body}), cited_snippets=[changed]).error
     )
-    missing = cited | {"bundle_path": "extracted/java/app.apk/a/Nope.java"}
+    missing = cited | {"bundle_path": esc.path_of("none")}
     assert "증적 묶음에 없다" in check(project, good(project), cited_snippets=[missing]).error
 
 
 def test_quote_with_wrong_line_numbers_is_accepted(project):
     """인용이 원문 그대로이면 줄 번호가 어긋나도 받는다. 고친 인용은 받지 않는다."""
-    line = esc.FILES["Main"].split("\n")[3]
-    cited = {"bundle_path": esc.path_of("Main"), "line_start": 2, "line_end": 2, "snippet": line}
-    body = f"다음과 같다.\n\n```java\n{line}\n```"
+    line = esc.FILES["recv"].split("\n")[5]
+    cited = {"bundle_path": esc.path_of("recv"), "line_start": 2, "line_end": 2, "snippet": line}
+    body = f"다음과 같다.\n\n```c\n{line}\n```"
     assert check(project, good(project, **{"부실 코드": body}), cited_snippets=[cited]).ok
     two = cited | {"snippet": line + "\n" + line}  # 원문에 이어져 있지 않은 두 줄
-    body = f"다음과 같다.\n\n```java\n{line}\n{line}\n```"
+    body = f"다음과 같다.\n\n```c\n{line}\n{line}\n```"
     result = check(project, good(project, **{"부실 코드": body}), cited_snippets=[two])
     assert "원문과 다르다" in result.error
 
 
 def test_indented_code_block_is_a_code_block(project):
     """목록 안에 들여 쓴 코드 블록도 인용으로 대조하고, 그 안의 숫자는 수치로 세지 않는다."""
-    line = "        return Files.text(path, 0);"
-    body = f"1. 다음과 같다.\n\n   ```java\n   {line.strip()}\n   ```"
+    line = "        return read_text(path, 0);"
+    body = f"1. 다음과 같다.\n\n   ```c\n   {line.strip()}\n   ```"
     result = check(project, good(project, **{"부실 코드": body}))
     assert "`cited_snippets`에 없다" in result.error
-    line = esc.FILES["Main"].split("\n")[3]
-    cited = {"bundle_path": esc.path_of("Main"), "line_start": 4, "line_end": 4, "snippet": line}
-    body = f"1. 다음과 같다.\n\n   ```java\n   {line.strip()}\n   ```"
+    line = esc.FILES["recv"].split("\n")[5]
+    cited = {"bundle_path": esc.path_of("recv"), "line_start": 6, "line_end": 6, "snippet": line}
+    body = f"1. 다음과 같다.\n\n   ```c\n   {line.strip()}\n   ```"
     assert check(project, good(project, **{"부실 코드": body}), cited_snippets=[cited]).ok
 
 
@@ -418,8 +418,8 @@ def test_unread_code_kinds_must_be_stated_in_the_limits(project):
 
     project.store.set_unit_scope("U-000008", Scope.EXCLUDED, ExclusionReason.NOT_SELECTED, "설정")
     facts = summary_facts(project, "2026-11-27")
-    assert facts.numbers["검토하지 않은 Java 수준 소스 단위 수"] == 1
-    assert "검토하지 않기로 한 코드 종류: Java 수준 소스 (단위 1개" in facts.text()
+    assert facts.numbers["검토하지 않은 네이티브 코드 단위 수"] == 1
+    assert "검토하지 않기로 한 코드 종류: 네이티브 코드 (단위 1개" in facts.text()
     assert "검토하지 않기로" in check(project, good(project)).error
     stated = good(project, **{"한계": LIMITS + " 검토하지 않기로 한 코드 종류가 있어 읽지 않았다."})
     assert check(project, stated).ok
@@ -428,7 +428,7 @@ def test_unread_code_kinds_must_be_stated_in_the_limits(project):
 def test_code_in_the_repro_section_is_not_a_quote(project):
     facts_chain = project.store.get_chain("C-000001")
     ids = ["C-000001", *[link.finding_id for link in facts_chain.links]]
-    body = "실행하지 않은 초안이다.\n\n```\nadb shell am start -d demo://open\n```"
+    body = "실행하지 않은 초안이다.\n\n```\nnc demo.example 9000 < packet.bin\n```"
     markdown = markdown_for(KIND_VULN, ids, **{"재현 절차 초안": body})
     from sat.report.facts import vuln_facts
 
@@ -444,8 +444,8 @@ def test_code_in_the_repro_section_is_not_a_quote(project):
 def test_secrets_must_be_masked(project):
     """RPT-06."""
     add_secret_finding(project)
-    raw = '    static final String KEY = "demo-secret-0123456789abcdef";'
-    where = {"bundle_path": esc.path_of("Orphan"), "line_start": 4, "line_end": 4}
+    raw = SECRET_LINE
+    where = {"bundle_path": esc.path_of("debug"), "line_start": 4, "line_end": 4}
     leaked = good(project, **{"부실 코드": "키는 demo-secret-0123456789abcdef이다."})
     assert "비밀값이 가려지지 않았다" in check(project, leaked).error
     quoted = good(project, **{"부실 코드": f"```\n{raw}\n```"})
@@ -473,7 +473,7 @@ def test_reports_are_written_and_the_project_completes(project):
     assert sorted(files) == names
     assert "## 한계" in files[SUMMARY_MD] and "## 한계" in files["vuln-C-000001.md"]
     assert "오케스트레이터가 수치, ID, 인용을" in files[SUMMARY_MD]
-    assert f"| {project.ids['link']} | 부실 코드 | 등록 |" in files[FINDINGS_MD]
+    assert f"| {project.ids['header']} | 부실 코드 | 등록 |" in files[FINDINGS_MD]
     vuln_call = next(call for call in worker.calls if call["kind"] == KIND_VULN)
     assert "재현 절차 초안 (실행하지 않음)" in vuln_call["prompt"]
     # WRK-06: 증적 묶음의 루트에서 실행하고 웹 검색은 끈다.
@@ -557,7 +557,7 @@ def test_rejection_after_completion_rewrites_the_reports(project):
     """ESC-17: 영향받는 체인을 다시 평가한 뒤 보고서를 다시 작성한다."""
     run_report(project, ReportWorker())
     assert "vuln-C-000001.md" in reports(project)
-    reject_finding(project, project.ids["host"], "방어 코드가 있다")
+    reject_finding(project, project.ids["alloc"], "방어 코드가 있다")
     assert stages.read_snapshot(project.store).stage == "S3"
     run_escalate(project, esc.FakeWorker())  # 다시 평가했으나 성립하지 않는다
     assert project.store.get_chain("C-000001").status is ChainStatus.NOT_ESTABLISHED
@@ -566,7 +566,7 @@ def test_rejection_after_completion_rewrites_the_reports(project):
     assert summary.stage == "DONE" and worker.kinds() == [KIND_SUMMARY]
     files = reports(project)
     assert "vuln-C-000001.md" not in files  # 더는 대상이 아닌 보고서는 지운다
-    assert f"| {project.ids['host']} | 부실 코드 | 사용자 기각 |" in files[FINDINGS_MD]
+    assert f"| {project.ids['alloc']} | 부실 코드 | 사용자 기각 |" in files[FINDINGS_MD]
 
 
 def test_report_stage_must_be_reached_first(tmp_path):
@@ -591,7 +591,7 @@ def test_fresh_session_can_explain_a_finding_from_the_bundle_alone(project):
     assert asked == pick_findings(project, 2) == pick_findings(project, 2)
     # 질의에는 묶음 밖의 정보가 없다.
     prompt = worker.calls[0]["prompt"]
-    assert "extracted/" not in prompt and "WebHost" not in prompt
+    assert "extracted/" not in prompt and "packet" not in prompt
     assert project.store.get_meta("evidence_check")[METHOD_IN_PLACE]["passed"] == 2
 
 

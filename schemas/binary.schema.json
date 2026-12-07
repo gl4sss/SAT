@@ -1,0 +1,270 @@
+{
+  "$defs": {
+    "ProtectionRecord": {
+      "additionalProperties": false,
+      "description": "EXT-20: 보호 기법 하나. 상태는 `켜짐`, `꺼짐`, `확인 못 함`, `해당 없음`이다.",
+      "properties": {
+        "detail": {
+          "minLength": 1,
+          "title": "Detail",
+          "type": "string"
+        },
+        "key": {
+          "minLength": 1,
+          "title": "Key",
+          "type": "string"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "state": {
+          "minLength": 1,
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "state",
+        "detail"
+      ],
+      "title": "ProtectionRecord",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "대상 바이너리 하나 (부록 A.4).\n\nELF에서 기계적으로 읽은 것만 담는다. 식별 결과, 함수 수, 추출 도구는 뒤의 단계가 채운다.",
+  "properties": {
+    "big_endian": {
+      "title": "Big Endian",
+      "type": "boolean"
+    },
+    "bits": {
+      "title": "Bits",
+      "type": "integer"
+    },
+    "build_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Build Id"
+    },
+    "code_outside_functions": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Code Outside Functions"
+    },
+    "container_path": {
+      "minLength": 1,
+      "title": "Container Path",
+      "type": "string"
+    },
+    "exec_bytes": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Exec Bytes"
+    },
+    "exported_functions": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Exported Functions",
+      "type": "integer"
+    },
+    "extractor": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Extractor"
+    },
+    "format": {
+      "minLength": 1,
+      "title": "Format",
+      "type": "string"
+    },
+    "format_basis": {
+      "default": "",
+      "title": "Format Basis",
+      "type": "string"
+    },
+    "functions": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Functions"
+    },
+    "has_debug_info": {
+      "default": false,
+      "title": "Has Debug Info",
+      "type": "boolean"
+    },
+    "id": {
+      "pattern": "^B-\\d{6}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "imported_symbols": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Imported Symbols",
+      "type": "integer"
+    },
+    "language": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Language"
+    },
+    "machine": {
+      "minLength": 1,
+      "title": "Machine",
+      "type": "string"
+    },
+    "module_info": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "title": "Module Info",
+      "type": "object"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "needed": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Needed",
+      "type": "array"
+    },
+    "problems": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Problems",
+      "type": "array"
+    },
+    "protections": {
+      "items": {
+        "$ref": "#/$defs/ProtectionRecord"
+      },
+      "title": "Protections",
+      "type": "array"
+    },
+    "search_paths": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Search Paths",
+      "type": "array"
+    },
+    "sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Sha256",
+      "type": "string"
+    },
+    "size": {
+      "minimum": 0,
+      "title": "Size",
+      "type": "integer"
+    },
+    "soname": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Soname"
+    },
+    "static_unknowns": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Static Unknowns",
+      "type": "array"
+    },
+    "stripped": {
+      "title": "Stripped",
+      "type": "boolean"
+    },
+    "symbol_source": {
+      "minLength": 1,
+      "title": "Symbol Source",
+      "type": "string"
+    },
+    "unit_counts": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Unit Counts",
+      "type": "object"
+    }
+  },
+  "required": [
+    "id",
+    "container_path",
+    "name",
+    "sha256",
+    "size",
+    "format",
+    "machine",
+    "bits",
+    "big_endian",
+    "stripped",
+    "symbol_source"
+  ],
+  "title": "Binary",
+  "type": "object"
+}

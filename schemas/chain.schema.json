@@ -1,20 +1,146 @@
 {
   "$defs": {
-    "AttackerModel": {
-      "description": "ESC-06.",
+    "AddressRange": {
+      "additionalProperties": false,
+      "description": "EVD-10: 디스어셈블리로 확인한 명령 주소의 범위. 끝은 포함한다.",
+      "properties": {
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "title": "AddressRange",
+      "type": "object"
+    },
+    "AssumptionKind": {
+      "description": "SRF-07: 호출자 가정의 종류.",
       "enum": [
-        "같은 기기의 악성 앱",
-        "원격 서버·콘텐츠 제공자",
+        "통제 미확인",
+        "계약 위반"
+      ],
+      "title": "AssumptionKind",
+      "type": "string"
+    },
+    "AttackerModel": {
+      "description": "SRF-03의 공격자 전제.",
+      "enum": [
+        "원격 입력 제공자",
+        "인접 네트워크의 기기",
         "네트워크 중간자",
+        "같은 기기의 낮은 권한 프로세스",
+        "앱 계층에서 값을 넘기는 쪽",
         "물리 접근",
-        "악성 링크·파일을 여는 사용자"
+        "권한 없는 사용자 공간 프로세스",
+        "장치 접근 권한을 가진 프로세스",
+        "연결된 주변 장치"
       ],
       "title": "AttackerModel",
       "type": "string"
     },
+    "AttackerStanding": {
+      "description": "요구 명세서 6.4절. 오케스트레이터가 정한다 (SRF-17).",
+      "enum": [
+        "보고할 만한 공격자",
+        "그 밖의 공격자"
+      ],
+      "title": "AttackerStanding",
+      "type": "string"
+    },
+    "CallerAssumption": {
+      "additionalProperties": false,
+      "description": "SRF-07, SRF-08: 호출자 가정 하나.",
+      "properties": {
+        "extent": {
+          "minLength": 1,
+          "title": "Extent",
+          "type": "string"
+        },
+        "function": {
+          "minLength": 1,
+          "title": "Function",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/AssumptionKind"
+        },
+        "position": {
+          "minLength": 1,
+          "title": "Position",
+          "type": "string"
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResolutionKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "resolution_evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "resolution_note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolution Note"
+        },
+        "resolved": {
+          "default": false,
+          "title": "Resolved",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "function",
+        "position",
+        "extent"
+      ],
+      "title": "CallerAssumption",
+      "type": "object"
+    },
     "ChainLink": {
       "additionalProperties": false,
       "properties": {
+        "asm_range": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AddressRange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "evidence": {
           "anyOf": [
             {
@@ -56,13 +182,46 @@
       "type": "object"
     },
     "ChainStatus": {
+      "description": "요구 명세서 6.3절. 오케스트레이터가 정한다 (ESC-26).",
       "enum": [
         "성립",
+        "조건부",
+        "신뢰 주체 전제",
         "미성립",
         "재평가 필요"
       ],
       "title": "ChainStatus",
       "type": "string"
+    },
+    "Controller": {
+      "description": "SRF-05: 체인의 출발 값을 정하는 쪽.",
+      "enum": [
+        "외부인",
+        "신뢰 주체",
+        "미상"
+      ],
+      "title": "Controller",
+      "type": "string"
+    },
+    "ControllerClaim": {
+      "additionalProperties": false,
+      "description": "SRF-05: 출발 값을 정하는 쪽과 그렇게 본 근거.",
+      "properties": {
+        "basis": {
+          "minLength": 1,
+          "title": "Basis",
+          "type": "string"
+        },
+        "who": {
+          "$ref": "#/$defs/Controller"
+        }
+      },
+      "required": [
+        "who",
+        "basis"
+      ],
+      "title": "ControllerClaim",
+      "type": "object"
     },
     "DynamicCheck": {
       "additionalProperties": false,
@@ -87,14 +246,15 @@
       "type": "object"
     },
     "EntrySurface": {
-      "description": "체인의 출발점이 되는 값이 앱에 들어오는 외부 경로.",
+      "description": "체인의 출발 값이 대상 바이너리로 들어오는 경로.",
       "enum": [
-        "deep-link",
-        "web-content",
-        "file-import",
-        "push",
-        "server-response",
-        "network"
+        "exported-api",
+        "jni",
+        "file-parse",
+        "network",
+        "ipc",
+        "device",
+        "cli-env"
       ],
       "title": "EntrySurface",
       "type": "string"
@@ -193,6 +353,48 @@
       "title": "Likelihood",
       "type": "string"
     },
+    "MemoryNote": {
+      "additionalProperties": false,
+      "description": "ESC-27: 메모리 오염을 다루는 체인의 기록.",
+      "properties": {
+        "control": {
+          "minLength": 1,
+          "title": "Control",
+          "type": "string"
+        },
+        "reach": {
+          "minLength": 1,
+          "title": "Reach",
+          "type": "string"
+        },
+        "reach_checked": {
+          "title": "Reach Checked",
+          "type": "boolean"
+        },
+        "region": {
+          "$ref": "#/$defs/MemoryRegion"
+        }
+      },
+      "required": [
+        "region",
+        "control",
+        "reach_checked",
+        "reach"
+      ],
+      "title": "MemoryNote",
+      "type": "object"
+    },
+    "MemoryRegion": {
+      "description": "ESC-27: 오염되는 대상의 종류.",
+      "enum": [
+        "스택",
+        "힙",
+        "전역",
+        "미상"
+      ],
+      "title": "MemoryRegion",
+      "type": "string"
+    },
     "MissingLink": {
       "additionalProperties": false,
       "description": "ESC-07.",
@@ -226,6 +428,34 @@
         "searched"
       ],
       "title": "MissingLink",
+      "type": "object"
+    },
+    "Mitigation": {
+      "additionalProperties": false,
+      "description": "ESC-25: 관련 보호 기법 하나와 그것이 고리에 미치는 영향.",
+      "properties": {
+        "effect": {
+          "minLength": 1,
+          "title": "Effect",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "state": {
+          "minLength": 1,
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "state",
+        "effect"
+      ],
+      "title": "Mitigation",
       "type": "object"
     },
     "Origin": {
@@ -273,6 +503,84 @@
       "title": "Origin",
       "type": "object"
     },
+    "PolicyRef": {
+      "additionalProperties": false,
+      "description": "범위 문서 안의 한 구간.",
+      "properties": {
+        "line_end": {
+          "minimum": 1,
+          "title": "Line End",
+          "type": "integer"
+        },
+        "line_start": {
+          "minimum": 1,
+          "title": "Line Start",
+          "type": "integer"
+        },
+        "path": {
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line_start",
+        "line_end"
+      ],
+      "title": "PolicyRef",
+      "type": "object"
+    },
+    "PolicyScope": {
+      "description": "SRF-14: 제보 범위 문서에 견준 판정.",
+      "enum": [
+        "범위 안",
+        "범위 밖",
+        "불명"
+      ],
+      "title": "PolicyScope",
+      "type": "string"
+    },
+    "PolicyVerdict": {
+      "additionalProperties": false,
+      "description": "SRF-14: 체인의 범위 판정.",
+      "properties": {
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PolicyRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "scope": {
+          "$ref": "#/$defs/PolicyScope"
+        }
+      },
+      "required": [
+        "scope",
+        "reason"
+      ],
+      "title": "PolicyVerdict",
+      "type": "object"
+    },
+    "ResolutionKind": {
+      "description": "SRF-08: 호출자 가정을 푼 근거의 종류.",
+      "enum": [
+        "주어진 전제",
+        "확인된 호출자"
+      ],
+      "title": "ResolutionKind",
+      "type": "string"
+    },
     "SourceRef": {
       "additionalProperties": false,
       "description": "증적 묶음 안의 한 구간. 열람한 위치(ESC-19)와 고리의 근거(ESC-16)에 쓴다.",
@@ -304,12 +612,31 @@
   "additionalProperties": false,
   "description": "EVD-05.",
   "properties": {
+    "affected_api": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Affected Api",
+      "type": "array"
+    },
     "assumptions": {
       "items": {
         "type": "string"
       },
       "title": "Assumptions",
       "type": "array"
+    },
+    "attack_scenario": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Attack Scenario"
     },
     "attacker_model": {
       "items": {
@@ -318,6 +645,47 @@
       "minItems": 1,
       "title": "Attacker Model",
       "type": "array"
+    },
+    "attacker_standing": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AttackerStanding"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "caller_assumptions": {
+      "items": {
+        "$ref": "#/$defs/CallerAssumption"
+      },
+      "title": "Caller Assumptions",
+      "type": "array"
+    },
+    "controller": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ControllerClaim"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "cwe": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Cwe"
     },
     "dynamic_checks": {
       "items": {
@@ -372,6 +740,17 @@
       "title": "Links",
       "type": "array"
     },
+    "memory": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MemoryNote"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "missing_links": {
       "items": {
         "$ref": "#/$defs/MissingLink"
@@ -379,10 +758,40 @@
       "title": "Missing Links",
       "type": "array"
     },
+    "mitigations": {
+      "items": {
+        "$ref": "#/$defs/Mitigation"
+      },
+      "title": "Mitigations",
+      "type": "array"
+    },
+    "mitigations_note": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Mitigations Note"
+    },
     "origin": {
       "anyOf": [
         {
           "$ref": "#/$defs/Origin"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "policy_scope": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PolicyVerdict"
         },
         {
           "type": "null"

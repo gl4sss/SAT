@@ -11,11 +11,18 @@ from dataclasses import dataclass, field
 
 from pydantic import ValidationError
 
-from sat.models.records import CallCheck
+from sat.config import Config
+from sat.models.records import CallCheck, FindingKind, Tier
 from sat.models.worker_io import FindingDraft, ReviewOutput
 from sat.review.chunker import Range, SourceCache
+from sat.review.tiers import tier_of
 
 _CALL_TAIL = re.compile(r"\(.*$")
+_TEMPLATE = re.compile(r"<[^<>]*>")
+# 디컴파일러가 붙인 접두사: 연결용 함수(`j_`), 가져온 심볼(`__imp_`), 앞의 밑줄과 점.
+_PREFIX = re.compile(r"^(?:j_|__imp_|\.)+")
+# 간접 호출로 보는 이름: 지역 변수와 인자(`v12`, `a3`), 반환값 변수.
+_LOCAL = re.compile(r"^(?:v|a)\d+$|^result$")
 # 비율과 상관없이 빠뜨려도 되는 호출의 수.
 CALL_MISS_ALLOWANCE = 1
 
@@ -33,11 +40,24 @@ def _fail(message: str) -> ReviewCheck:
 
 
 def normalize_call(name: str) -> str:
-    """워커가 적은 호출 이름을 견줄 수 있는 꼴로 다듬는다."""
+    """호출 이름을 견줄 수 있는 꼴로 다듬는다 (REV-22). 양쪽에 똑같이 쓴다.
+
+    인자와 템플릿 인자를 떼고, C++ 이름은 마지막 이름만 남기고, 디컴파일러가 붙인 접두사와
+    앞의 밑줄을 뗀다. `j_memcpy`, `_memcpy`, `.memcpy`, `std::memcpy`가 모두 `memcpy`가 된다.
+    """
     name = _CALL_TAIL.sub("", name.strip())
+    while _TEMPLATE.search(name):
+        name = _TEMPLATE.sub("", name)
     if name.startswith("new "):
-        return "new " + name[4:].split("<", 1)[0].strip().rsplit(".", 1)[-1]
-    return re.split(r"[.\s:>-]+", name)[-1] if name else name
+        return "new " + name[4:].strip().rsplit(".", 1)[-1]
+    last = re.split(r"[.\s:>-]+", name)[-1] if name else name
+    stripped = _PREFIX.sub("", last).lstrip("_")
+    return stripped or last
+
+
+def is_indirect(name: str) -> bool:
+    """대조에서 빼는 이름. 지역 변수를 거친 호출은 간접 호출이다."""
+    return _LOCAL.match(name) is not None
 
 
 def _in_ranges(start: int, end: int, ranges: list[Range]) -> bool:
@@ -160,30 +180,28 @@ def check_calls(
     expected: list[str] | None,
     unit_text: str,
     threshold: float,
-    file_text: str = "",
 ) -> CallCheck:
     """REV-22: 워커가 적은 호출 목록을 원문에서 뽑은 목록과 대조한다.
 
-    `file_text`는 그 단위가 든 파일 전체이다. `super(...)`로 부르는 부모 생성자처럼, 호출 대상의
-    이름이 단위의 줄에는 없고 클래스 선언에만 있는 경우가 있어 파일 전체에서도 찾아본다.
+    적은 이름은 그 단위의 줄에 있어야 한다. 파일 하나에 함수가 수천 개 들어 있으므로, 파일의 다른
+    곳에 있는 이름은 그 단위의 호출이 아니다.
     """
     if expected is None:
         return CallCheck(passed=True, missed_ratio=0.0, skipped=True)
     names = {normalize_call(name) for name in reported if name.strip()}
+    names = {name for name in names if name and not is_indirect(name)}
     allowance = CALL_MISS_ALLOWANCE
 
     # 원문에 아예 없는 이름을 적었는지 본다. 추출기가 놓친 호출 형태에 흔들리지 않게,
     # 추출한 목록이 아니라 원문의 글자와 견준다.
     def appears(name: str) -> bool:
         pattern = _mention_pattern(name)
-        return re.search(pattern, unit_text) is not None or (
-            bool(file_text) and re.search(pattern, file_text) is not None
-        )
+        return re.search(pattern, unit_text) is not None
 
     unknown = sorted(name for name in names if not appears(name))
     # 원문에서 뽑은 이름도 같은 꼴로 줄인다. C++ 이름(`std::thread::~thread`)은 워커가 적은 쪽만
     # 줄이면 영영 맞지 않는다.
-    wanted = {normalize_call(name) for name in expected} - {""}
+    wanted = {normalize_call(name) for name in expected if not is_indirect(name)} - {""}
     missed_count = sum(1 for want in wanted if not any(_same_call(want, name) for name in names))
     missed = missed_count / len(wanted) if wanted else 0.0
     return CallCheck(
@@ -194,12 +212,54 @@ def check_calls(
     )
 
 
+def check_entry_candidates(output: ReviewOutput, units: dict, candidates: set[str]) -> str | None:
+    """REV-29: 진입점 후보마다 진입점 발견이나 그렇게 보지 않는 사유가 있는지 본다."""
+    entries = {d.unit_id for d in output.findings if d.kind is FindingKind.ENTRY}
+    for result in output.units:
+        if result.unit_id not in candidates:
+            continue
+        verdict = result.entry_candidate
+        if verdict is None and result.unit_id in entries:
+            continue  # 진입점 발견을 적었다. 판정을 따로 적지 않아도 된다 (REV-29).
+        if verdict is None:
+            return (
+                f"{result.unit_id}는 진입점 후보인데 판정(`entry_candidate`)이 없다. 진입점 발견을 "
+                "적거나 진입점으로 보지 않는 사유를 적어야 한다"
+            )
+        # 조각으로 나뉜 단위는 값이 들어오는 줄이 다른 조각에 있을 수 있다.
+        whole = units[result.unit_id]["parts"] == 1
+        if verdict.is_entry and whole and result.unit_id not in entries:
+            return (
+                f"{result.unit_id}를 진입점으로 본다고 적었지만 그 단위의 진입점 발견이 "
+                "`findings`에 없다"
+            )
+    return None
+
+
+def check_tiers(output: ReviewOutput, config: Config | None) -> str | None:
+    """REV-31: `조력` 갈래의 부실 코드에는 `flows_to`가 있어야 한다."""
+    for draft in output.findings:
+        if draft.kind is not FindingKind.SLOPPY:
+            continue
+        tier, _name = tier_of(draft.category, config)
+        if tier is Tier.ASSIST and draft.flows_to is None:
+            return (
+                f"{draft.unit_id}의 부실 코드(분류 `{draft.category}`)는 `조력` 갈래인데 "
+                "`flows_to`가 없다. 값이나 상태가 흘러가는 곳을 적고, 가릴 수 없으면 `미상`으로 "
+                "적는다"
+            )
+    return None
+
+
 def validate_review(
     payload: dict,
     raw_output: dict | None,
     source: SourceCache,
     expected_calls: dict[str, list[str] | None],
     call_miss_threshold: float,
+    *,
+    candidates: set[str] | None = None,
+    config: Config | None = None,
 ) -> ReviewCheck:
     if raw_output is None:
         return _fail("응답이 없다")
@@ -232,6 +292,12 @@ def validate_review(
                 return _fail(problem)
             output.findings[index] = moved
 
+    problem = check_entry_candidates(output, units, candidates or set())
+    if problem is None:
+        problem = check_tiers(output, config)
+    if problem:
+        return _fail(problem)
+
     check = ReviewCheck(True, output=output)
     for result in output.units:
         unit = units[result.unit_id]
@@ -249,7 +315,6 @@ def validate_review(
             expected_calls.get(result.unit_id),
             text,
             call_miss_threshold,
-            "\n".join(source.lines(unit["bundle_path"])),
         )
         check.call_checks[result.unit_id] = call_check
         if not call_check.passed:

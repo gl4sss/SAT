@@ -366,6 +366,8 @@ class _Parser:
         self.static_symbols: list[Symbol] = []
         self.pointer_relocs: list[PointerReloc] = []
         self.data_relocs = 0
+        self.keep_data_pointers = False
+        self.data_pointers: dict[int, int] = {}
         self.other_relocs = 0
         self._starts: list[int] = []
         self._ranges: list[Section] = []
@@ -879,6 +881,8 @@ class _Parser:
             target = addend & ((1 << self.d.word_size * 8) - 1)
         if not self._is_code(target):
             self.data_relocs += 1
+            if self.keep_data_pointers:
+                self.data_pointers[slot] = target
             return
         section = self._section_at(slot)
         self.pointer_relocs.append(
@@ -1033,3 +1037,17 @@ def parse_elf(data: bytes) -> ElfInfo | None:
 def read_elf(path: Path) -> ElfInfo | None:
     """ELF가 아니거나 읽을 수 없으면 None을 돌려준다."""
     return parse_elf(Path(path).read_bytes())
+
+
+def read_data_pointers(path: Path) -> dict[int, int]:
+    """재배치가 채우는 칸 가운데 데이터를 가리키는 것. 칸의 주소 → 가리키는 주소.
+
+    `ElfInfo`에는 수만 있다. 문자열을 가리키는 칸으로 표의 꼴(JNI 등록 표)을 알아볼 때 쓴다.
+    """
+    data = Path(path).read_bytes()
+    if len(data) < 20 or data[:4] != b"\x7fELF" or data[4] not in (1, 2) or data[5] not in (1, 2):
+        return {}
+    parser = _Parser(data)
+    parser.keep_data_pointers = True
+    parser.run()
+    return parser.data_pointers

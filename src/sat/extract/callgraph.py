@@ -2,45 +2,32 @@
 
 두 가지를 만든다.
 
-- 호출 목록: 검토 단위의 원문에서 구문 분석으로 뽑은, 그 단위가 호출하는 함수의 이름들.
-  워커가 적어 낸 호출 목록과 대조하는 데 쓴다 (REV-22). 워커가 보는 것과 같은 원문에서
-  뽑으므로 표기도 원문 그대로이다. 메서드는 이름만, 생성자는 `new 형식이름`으로 적는다.
-- 호출 그래프: 단위 사이의 호출 관계. Java는 jadx가 계산한 정확한 관계를 쓰고,
-  네이티브와 스크립트는 같은 라이브러리·파일 안에서 이름으로 짝짓는다.
-  검토 순서(REV-23)와 묶음 구성(ESC-14), 경계 코드 선정(SCP-12)에 쓴다.
+- 호출 그래프: 단위 사이의 호출 관계. 디컴파일러가 낸 호출 목록(보조 인덱스의
+  `functions.jsonl`)에서 만든다. 직접 호출, 가져온 함수의 호출, 간접 호출을 구분한다.
+  연결용 함수(thunk, PLT 항목)는 그것이 가리키는 대상으로 접는다. 함수 포인터 표를 거치는
+  호출은 디컴파일러의 참조에 없으므로, 표를 참조하는 함수 → 표의 데이터 단위 → 표가 가리키는
+  함수로 잇는다. 한 프로젝트의 대상 바이너리 사이는 가져온 심볼과 내보낸 심볼의 이름으로
+  잇는다. 꼬리 호출도 호출로 센다. 간접 호출은 대상을 알 수 없으므로 수만 센다.
+  검토 순서(REV-23), 묶음 구성(ESC-14), 경계 코드 선정(SCP-12)에 쓴다.
+- 호출 목록: 워커가 적어 낸 호출 목록과 대조하는 데 쓴다 (REV-22). 워커가 보는 원문과
+  표기가 같아야 하므로 의사코드 단위는 의사코드에서 뽑는다. 디스어셈블리 대체 단위는
+  디컴파일러가 적은 호출 대상의 이름을 쓴다. 데이터 단위에는 호출이 없다.
 
 LLM을 쓰지 않으며, 같은 입력에서는 항상 같은 결과를 낸다.
 """
 
 from __future__ import annotations
 
+import bisect
 import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import tree_sitter_java
-import tree_sitter_javascript
-from tree_sitter import Language, Parser, Query, QueryCursor
-
-from sat.extract.dex import JAVA_DIR, parse_index
-from sat.models.records import CodeKind, Scope, UnitKind
+from sat.models.records import Scope, SourceKind, UnitKind
 from sat.project import EVIDENCE_DIR, Project
 
-_JAVA = Language(tree_sitter_java.language())
-_JS = Language(tree_sitter_javascript.language())
-_JAVA_QUERY = Query(
-    _JAVA,
-    "(method_invocation name: (identifier) @call) (object_creation_expression type: (_) @new)",
-)
-_JS_QUERY = Query(
-    _JS,
-    "(call_expression function: (_) @call) (new_expression constructor: (_) @new)",
-)
-
-_SMALI_INVOKE = re.compile(r"^\s*invoke-[\w/]+ \{[^}]*\}, (L[^;]+;|\[[^-]+)->([^(\s]+)\(")
-_SMALI_NEW = re.compile(r"^\s*new-instance \w+, L([^;]+);")
 _C_CALL = re.compile(r"(?<![\w.>$])([A-Za-z_$?@][\w$?@.:~]*)\s*\(")
 _C_KEYWORDS = frozenset(
     "if while for switch return sizeof do else case goto break continue "
@@ -48,52 +35,14 @@ _C_KEYWORDS = frozenset(
     "LOBYTE HIBYTE LOWORD HIWORD LODWORD HIDWORD BYTE1 BYTE2 BYTE3 COERCE_FLOAT".split()
 )
 _NON_ALNUM = re.compile(r"[^0-9A-Za-z]")
-
-
-def _simple_type(text: str) -> str:
-    """`java.util.List<String>` → `List`."""
-    return text.split("<", 1)[0].strip().rsplit(".", 1)[-1]
-
-
-def _last_identifier(text: str) -> str:
-    """`a.b.c` → `c`. 호출 대상 식의 마지막 이름만 남긴다."""
-    match = re.search(r"([A-Za-z_$][\w$]*)\s*$", text)
-    return match.group(1) if match else text.strip()[:40]
-
-
-def _tree_calls(language_parser: Parser, query: Query, source: bytes, new_name) -> list[tuple]:
-    tree = language_parser.parse(source)
-    captures = QueryCursor(query).captures(tree.root_node)
-    found = []
-    for node in captures.get("call", []):
-        name = _last_identifier(source[node.start_byte : node.end_byte].decode("utf-8", "replace"))
-        found.append((node.start_point[0] + 1, name))
-    for node in captures.get("new", []):
-        text = source[node.start_byte : node.end_byte].decode("utf-8", "replace")
-        found.append((node.start_point[0] + 1, f"new {new_name(text)}"))
-    return found
-
-
-def java_calls(source: bytes) -> list[tuple[int, str]]:
-    """Java 소스에서 (줄, 호출 이름)을 뽑는다."""
-    return _tree_calls(Parser(_JAVA), _JAVA_QUERY, source, _simple_type)
-
-
-def script_calls(source: bytes) -> list[tuple[int, str]]:
-    return _tree_calls(Parser(_JS), _JS_QUERY, source, _last_identifier)
-
-
-def smali_calls(lines: list[str], start: int, end: int) -> list[str]:
-    names = set()
-    for line in lines[start - 1 : end]:
-        match = _SMALI_INVOKE.match(line)
-        if match:
-            names.add(match.group(2))
-            continue
-        match = _SMALI_NEW.match(line)
-        if match:
-            names.add("new " + match.group(1).rsplit("/", 1)[-1])
-    return sorted(names)
+# thunk가 thunk를 가리킬 때 따라가는 걸음 수의 상한. 돌고 도는 것을 막는다.
+_THUNK_HOPS = 8
+# 호출 그래프와 호출 목록을 만드는 방식의 판. 바뀌면 이미 만든 것을 다시 만든다.
+# 2: 디스어셈블리 대체 단위의 호출 목록을 원문의 표기로 뽑는다.
+CALLGRAPH_SCHEME = 3
+META_CALLGRAPH_SCHEME = "callgraph_scheme"
+# 대상의 해시 → 내보낸 함수의 주소(연결용 함수는 가리키는 함수로 접은 것). 경계 코드 선정이 쓴다.
+META_EXPORT_TARGETS = "export_targets"
 
 
 def native_calls(lines: list[str], start: int, end: int) -> list[str]:
@@ -111,6 +60,36 @@ def native_calls(lines: list[str], start: int, end: int) -> list[str]:
             name = match.group(1)
             if name not in _C_KEYWORDS:
                 names.add(name)
+    return sorted(names)
+
+
+_ASM_LINE = re.compile(r"^([0-9A-Fa-f]{8,16})\s+\S+\s*(.*)$")
+_ASM_SYMBOL = re.compile(r"[A-Za-z_.$?@][\w.$?@:~]*")
+
+
+def asm_calls_at(lines: list[str], start: int, end: int, sites: dict[int, str]) -> list[str]:
+    """디스어셈블리에서 호출 명령이 가리키는 이름을 뽑는다.
+
+    `sites`는 호출 명령의 주소 → 내보내기 기록에 적힌 이름이다. 기록의 이름은 연결용 함수를
+    건너 가리키는 함수의 것일 수 있어, 워커가 보는 원문의 표기와 다르다. 그래서 그 주소의 줄에
+    적힌 피연산자를 쓴다. 줄을 찾지 못하거나 피연산자가 이름이 아니면, 기록의 이름이 원문에
+    있을 때만 그것을 쓴다. 원문에 없는 이름을 워커에게 기대할 수는 없다.
+    """
+    names = set()
+    operands: dict[int, str] = {}
+    text = lines[start - 1 : end]
+    for line in text:
+        match = _ASM_LINE.match(line)
+        if match and int(match.group(1), 16) in sites:
+            operands[int(match.group(1), 16)] = match.group(2)
+    body = "\n".join(text)
+    for address, recorded in sites.items():
+        operand = operands.get(address, "").split(";")[0].strip()
+        token = operand.split(",")[-1].split()[-1] if operand else ""
+        if _ASM_SYMBOL.fullmatch(token):
+            names.add(token)
+        elif recorded and recorded in body:
+            names.add(recorded)
     return sorted(names)
 
 
@@ -199,81 +178,225 @@ class CallGraphSummary:
     units_without_extraction: int = 0
     edges: int = 0
     layers: int = 0
+    # 호출의 종류 → 수. `direct`, `imported`, `indirect`, `table`, `cross-binary`.
     by_kind: dict[str, int] = field(default_factory=dict)
+    thunks_folded: int = 0
 
 
-def _units_by_file(project: Project) -> dict[str, list[dict]]:
-    rows = project.store.query(
-        "SELECT unit_id, code_kind, scope, json_extract(data, '$.kind') AS kind, "
-        "json_extract(data, '$.symbol') AS symbol, "
-        "json_extract(data, '$.bundle_path') AS bundle_path, "
-        "json_extract(data, '$.line_start') AS line_start, "
-        "json_extract(data, '$.line_end') AS line_end FROM units ORDER BY unit_id"
-    )
-    by_file: dict[str, list[dict]] = defaultdict(list)
-    for row in rows:
-        by_file[row["bundle_path"]].append(dict(row))
-    return by_file
+def _read_json(path: Path):
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
-def _assign_by_line(units: list[dict], found: list[tuple[int, str]]) -> dict[str, set[str]]:
-    """파일 안의 호출을 단위에 나눈다. 메서드에 속하지 않는 줄의 호출은 클래스 단위가 맡는다."""
-    methods = sorted(
-        (u for u in units if u["kind"] != UnitKind.CLASS_MEMBERS),
-        key=lambda u: u["line_start"],
-    )
-    holders = [u for u in units if u["kind"] == UnitKind.CLASS_MEMBERS]
-    calls: dict[str, set[str]] = {u["unit_id"]: set() for u in units}
-    starts = [u["line_start"] for u in methods]
-    import bisect
+def _functions(path: Path) -> list[dict]:
+    """보조 인덱스의 함수 목록에서 호출 그래프에 쓰는 것만 읽는다."""
+    wanted = ("va", "name", "thunk", "thunk_target", "calls", "refs")
+    rows = []
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            if line.strip():
+                row = json.loads(line)
+                rows.append({key: row.get(key) for key in wanted})
+    return rows
 
-    for line, name in found:
-        position = bisect.bisect_right(starts, line) - 1
-        if position >= 0 and methods[position]["line_end"] >= line:
-            calls[methods[position]["unit_id"]].add(name)
-        else:
-            for holder in holders:
-                if holder["line_start"] <= line <= holder["line_end"]:
-                    calls[holder["unit_id"]].add(name)
-                    break
-    return calls
+
+def _exports(path: Path) -> dict[str, int]:
+    """내보낸 이름 → 주소. `exports.tsv`의 칸은 주소가 16진수, 글이 JSON 문자열이다."""
+    found: dict[str, int] = {}
+    if not path.is_file():
+        return found
+    for line in path.read_text(encoding="utf-8").split("\n")[1:]:
+        address, _, name = line.partition("\t")
+        if address and name:
+            found.setdefault(json.loads(name), int(address, 16))
+    return found
+
+
+def thunk_resolver(by_va: dict[int, dict], summary: CallGraphSummary | None = None):
+    """연결용 함수를 그것이 가리키는 대상으로 접는 함수를 준다.
+
+    돌려주는 함수는 주소를 받아 (접은 주소, 가져온 함수의 이름)을 준다. 가져온 함수로 가면
+    주소가 없고 이름이 있다.
+    """
+
+    def resolve(address: int) -> tuple[int | None, str | None]:
+        for _ in range(_THUNK_HOPS):
+            row = by_va.get(address)
+            target = row and row["thunk"] and row["thunk_target"]
+            if not target:
+                return address, None
+            if summary is not None:
+                summary.thunks_folded += 1
+            if target.get("imported") or target.get("va") is None:
+                return None, target.get("name")
+            address = target["va"]
+        return address, None
+
+    return resolve
+
+
+def read_functions(path: Path) -> list[dict]:
+    """보조 인덱스의 함수 목록에서 호출 관계에 쓰는 것만 읽는다."""
+    return _functions(path)
+
+
+def called_imports(row: dict, resolve) -> set[str]:
+    """함수 하나가 부르는 가져온 함수의 이름들. 연결용 함수를 거친 것도 든다."""
+    names = set()
+    for call in row["calls"] or ():
+        name = call.get("name")
+        if call["kind"] == "direct" and call.get("target") is not None:
+            address, imported = resolve(call["target"])
+            if address is not None:
+                continue
+            name = imported
+        elif call["kind"] != "imported":
+            continue
+        if name:
+            names.add(name)
+    return names
 
 
 def build_call_graph(project: Project) -> CallGraphSummary:
     """모든 단위의 호출 목록과 단위 사이의 호출 관계를 만들어 저장한다."""
+    from sat.extract.native import DATA_UNITS_FILE, FUNCTIONS_INDEX, LIBRARIES_JSON
+
     store = project.store
     evidence = project.directory / EVIDENCE_DIR
-    by_file = _units_by_file(project)
     summary = CallGraphSummary()
-    calls: dict[str, list[str] | None] = {}
+    kinds: dict[str, int] = defaultdict(int)
+    rows = store.query(
+        "SELECT unit_id, json_extract(data, '$.kind') AS kind, "
+        "json_extract(data, '$.bundle_path') AS bundle_path, "
+        "json_extract(data, '$.line_start') AS line_start, "
+        "json_extract(data, '$.line_end') AS line_end, "
+        "json_extract(data, '$.native.binary_sha256') AS sha, "
+        "json_extract(data, '$.native.virtual_address') AS va, "
+        "json_extract(data, '$.native.source_kind') AS source FROM units ORDER BY unit_id"
+    )
+    function_unit: dict[tuple[str, int], str] = {}
+    data_unit: dict[tuple[str, int], str] = {}
+    for row in rows:
+        target = data_unit if row["kind"] == UnitKind.DATA else function_unit
+        target[(row["sha"], row["va"])] = row["unit_id"]
+
+    libraries = _read_json(evidence / LIBRARIES_JSON) or []
+    exported: dict[str, tuple[str, int]] = {}  # 내보낸 이름 → (대상의 해시, 주소)
+    # 다른 대상으로 가는 호출은 대상이 둘 이상일 때에만 있다. 그때에는 내보낸 연결용 함수를
+    # 가리키는 함수로 접어 둔다. 접지 않으면 호출이 제외된 연결용 함수에서 끊긴다.
+    indexed = [
+        lib
+        for lib in libraries
+        if (evidence / lib["directory"] / "index" / FUNCTIONS_INDEX).is_file()
+    ]
+    for lib in sorted(libraries, key=lambda item: item["container_path"]):
+        index = evidence / lib["directory"] / "index"
+        names = _exports(index / "exports.tsv")
+        fold = None
+        if names and len(indexed) > 1 and lib in indexed:
+            fold = thunk_resolver({row["va"]: row for row in _functions(index / FUNCTIONS_INDEX)})
+        for name, address in sorted(names.items()):
+            if fold is not None:
+                folded, _imported = fold(address)
+                address = address if folded is None else folded
+            exported.setdefault(name, (lib["sha256"], address))
+
     edges: set[tuple[str, str]] = set()
+    export_targets: dict[str, list[int]] = {}
+    asm_calls: dict[str, dict[int, str]] = defaultdict(dict)  # 단위 → 호출 명령의 주소 → 이름
+    for lib in sorted(libraries, key=lambda item: item["container_path"]):
+        sha = lib["sha256"]
+        index = evidence / lib["directory"] / "index"
+        if not (index / FUNCTIONS_INDEX).is_file():
+            continue  # 아직 추출하지 못한 대상이다
+        functions = _functions(index / FUNCTIONS_INDEX)
+        by_va = {row["va"]: row for row in functions}
 
-    for bundle_path, units in sorted(by_file.items()):
-        kind = units[0]["code_kind"]
-        summary.by_kind[kind] = summary.by_kind.get(kind, 0) + len(units)
-        if kind == CodeKind.CONFIG:
-            for unit in units:
-                calls[unit["unit_id"]] = None  # 호출을 뽑을 수 없는 종류이다
-            continue
-        source = (evidence / bundle_path).read_bytes()
-        if kind == CodeKind.JAVA:
-            assigned = _assign_by_line(units, java_calls(source))
-        elif kind == CodeKind.SCRIPT:
-            assigned = _assign_by_line(units, script_calls(source))
-        else:
-            lines = source.decode("utf-8", "replace").split("\n")
-            extract = smali_calls if kind == CodeKind.SMALI else native_calls
-            assigned = {
-                u["unit_id"]: set(extract(lines, u["line_start"], u["line_end"])) for u in units
+        resolve = thunk_resolver(by_va, summary)
+        quiet = thunk_resolver(by_va)
+        export_targets[sha] = sorted(
+            {
+                folded
+                for folded, _imported in map(quiet, _exports(index / "exports.tsv").values())
+                if folded is not None
             }
-        for unit_id, names in assigned.items():
-            calls[unit_id] = sorted(names)
-        if kind in (CodeKind.NATIVE, CodeKind.SCRIPT):
-            edges |= _name_edges(units, assigned)
+        )
 
-    edges |= _java_edges(evidence, by_file)
+        # 데이터 단위: 칸의 범위 → 단위, 단위 → 칸이 가리키는 함수.
+        ranges = []
+        for unit in _read_json(index / DATA_UNITS_FILE) or []:
+            unit_id = data_unit.get((sha, unit["va"]))
+            if unit_id is None:
+                continue
+            ranges.append((unit["va"], unit["va"] + unit["size"], unit_id))
+            for _slot, target, state, owner in unit["slots"]:
+                address = target if state == "start" else owner if state == "inside" else None
+                callee = function_unit.get((sha, address)) if address is not None else None
+                if callee is not None:
+                    edges.add((unit_id, callee))
+                    kinds["table"] += 1
+        ranges.sort()
+        starts = [start for start, _, _ in ranges]
+
+        def table_at(address: int, ranges=ranges, starts=starts) -> str | None:
+            at = bisect.bisect_right(starts, address) - 1
+            if at >= 0 and ranges[at][0] <= address < ranges[at][1]:
+                return ranges[at][2]
+            return None
+
+        for row in functions:
+            caller = function_unit.get((sha, row["va"]))
+            if caller is None or row["thunk"]:
+                continue  # 연결용 함수의 호출은 그것을 부르는 쪽에 접어 넣었다
+            for call in row["calls"] or ():
+                kind = call["kind"]
+                name = call.get("name")
+                address = call.get("target")
+                if kind == "direct" and address is not None:
+                    address, imported = resolve(address)
+                    if imported is not None:
+                        kind, name, address = "imported", imported, None
+                if kind == "indirect":
+                    kinds["indirect"] += 1
+                    continue
+                if name and call.get("at") is not None:
+                    asm_calls[caller][call["at"]] = name
+                if kind == "direct":
+                    callee = function_unit.get((sha, address))
+                    kinds["direct"] += 1
+                elif name in exported and exported[name][0] != sha:
+                    # 다른 대상 바이너리가 내보낸 함수이다. 그쪽의 연결용 함수도 접는다.
+                    callee = function_unit.get(exported[name])
+                    kinds["cross-binary"] += 1
+                else:
+                    callee = None
+                    kinds["imported"] += 1
+                if callee is not None and callee != caller:
+                    edges.add((caller, callee))
+            for ref in row["refs"] or ():
+                table = table_at(ref)
+                if table is not None:
+                    edges.add((caller, table))
+
+    # 호출 목록: 워커가 보는 원문과 같은 표기로 뽑는다.
+    calls: dict[str, list[str] | None] = {}
+    by_file: dict[str, list] = defaultdict(list)
+    for row in rows:
+        if row["kind"] == UnitKind.DATA:
+            calls[row["unit_id"]] = None  # 호출이 없는 종류이다
+        else:
+            by_file[row["bundle_path"]].append(row)
+    for bundle_path, units in sorted(by_file.items()):
+        lines = (evidence / bundle_path).read_text(encoding="utf-8").split("\n")
+        for unit in units:
+            start, end = unit["line_start"], unit["line_end"]
+            if unit["source"] == SourceKind.PSEUDO:
+                calls[unit["unit_id"]] = native_calls(lines, start, end)
+            else:
+                sites = asm_calls.get(unit["unit_id"], {})
+                calls[unit["unit_id"]] = asm_calls_at(lines, start, end, sites)
 
     with store.transaction():
+        store.set_meta(META_EXPORT_TARGETS, export_targets)
         store.execute("DELETE FROM call_edges")
         store.conn.executemany(
             "INSERT INTO call_edges (caller, callee) VALUES (?, ?)", sorted(edges)
@@ -282,10 +405,14 @@ def build_call_graph(project: Project) -> CallGraphSummary:
             "UPDATE units SET data = json_set(data, '$.calls', json(?)) WHERE unit_id = ?",
             [(json.dumps(names, ensure_ascii=False), unit_id) for unit_id, names in calls.items()],
         )
-        store.log_event("call_graph_built", {"edges": len(edges), "units": len(calls)})
+        store.log_event(
+            "call_graph_built",
+            {"edges": len(edges), "units": len(calls), "by_kind": dict(sorted(kinds.items()))},
+        )
     summary.units_with_calls = sum(1 for names in calls.values() if names)
     summary.units_without_extraction = sum(1 for names in calls.values() if names is None)
     summary.edges = len(edges)
+    summary.by_kind = dict(sorted(kinds.items()))
     return summary
 
 
@@ -311,50 +438,6 @@ def assign_layers(project: Project) -> int:
             [(layer, unit_id) for unit_id, layer in layers.items()],
         )
     return max(layers.values(), default=-1) + 1
-
-
-def _name_edges(units: list[dict], assigned: dict[str, set[str]]) -> set[tuple[str, str]]:
-    """같은 파일 묶음 안에서 이름으로 호출 관계를 짝짓는다 (네이티브, 스크립트)."""
-    by_name: dict[str, str] = {}
-    for unit in units:
-        name = unit["symbol"].rsplit("@", 1)[0].rsplit("::", 1)[-1]
-        by_name.setdefault(normalize(name), unit["unit_id"])
-    edges = set()
-    for unit in units:
-        for name in assigned.get(unit["unit_id"], ()):
-            callee = by_name.get(normalize(name))
-            if callee is not None and callee != unit["unit_id"]:
-                edges.add((unit["unit_id"], callee))
-    return edges
-
-
-def _java_edges(evidence: Path, by_file: dict[str, list[dict]]) -> set[tuple[str, str]]:
-    """jadx가 계산한 호출 관계를 단위 ID의 쌍으로 바꾼다."""
-    unit_of: dict[str, str] = {}
-    for units in by_file.values():
-        for unit in units:
-            if unit["kind"] == UnitKind.METHOD and unit["code_kind"] in (
-                CodeKind.JAVA,
-                CodeKind.SMALI,
-            ):
-                unit_of[unit["symbol"]] = unit["unit_id"]
-    edges = set()
-    java_root = evidence / JAVA_DIR
-    if not java_root.is_dir():
-        return edges
-    for index_file in sorted(java_root.glob("*/index.jsonl")):
-        for cls in parse_index(index_file.read_text(encoding="utf-8")):
-            for member in cls.members:
-                if member.get("t") != "m":
-                    continue
-                callee = unit_of.get(member["id"])
-                if callee is None:
-                    continue
-                for caller_id in member.get("used_by", ()):
-                    caller = unit_of.get(caller_id)
-                    if caller is not None and caller != callee:
-                        edges.add((caller, callee))
-    return edges
 
 
 def load_edges(project: Project) -> dict[str, set[str]]:

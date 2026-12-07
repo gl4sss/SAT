@@ -18,6 +18,7 @@ def s2(**overrides) -> Snapshot:
         total_lines=1000,
         done_lines=1000,
         recheck_done=True,
+        crosscheck_done=True,
     )
     fields.update(overrides)
     return Snapshot(**fields)
@@ -127,7 +128,7 @@ def _add_chain(store) -> None:
     chain = Chain(
         id="C-000001",
         hypothesis="h",
-        attacker_model=["같은 기기의 악성 앱"],
+        attacker_model=["같은 기기의 낮은 권한 프로세스"],
         links=[dict(finding_id="F-000001", satisfies="a", gains="b", verified=False)],
         likelihood=dict(grade="가능", rationale="r"),
         impact=dict(grade="중간", rationale="r"),

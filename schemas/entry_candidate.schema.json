@@ -1,0 +1,59 @@
+{
+  "additionalProperties": false,
+  "description": "진입점 후보 하나 (SRF-01, 부록 A.4). 보조 인덱스이며 검토 범위를 줄이지 않는다.",
+  "properties": {
+    "binary_id": {
+      "pattern": "^B-\\d{6}$",
+      "title": "Binary Id",
+      "type": "string"
+    },
+    "evidence": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Evidence",
+      "type": "array"
+    },
+    "group": {
+      "minLength": 1,
+      "title": "Group",
+      "type": "string"
+    },
+    "kinds": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Kinds",
+      "type": "array"
+    },
+    "routes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Routes",
+      "type": "array"
+    },
+    "symbol": {
+      "minLength": 1,
+      "title": "Symbol",
+      "type": "string"
+    },
+    "unit_id": {
+      "pattern": "^U-\\d{6,}$",
+      "title": "Unit Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "binary_id",
+    "unit_id",
+    "symbol",
+    "kinds",
+    "group",
+    "evidence"
+  ],
+  "title": "EntryCandidate",
+  "type": "object"
+}

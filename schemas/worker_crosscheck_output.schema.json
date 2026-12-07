@@ -1,0 +1,350 @@
+{
+  "$defs": {
+    "CrossResult": {
+      "description": "REV-27: 교차 확인의 결과.",
+      "enum": [
+        "일치",
+        "어긋남",
+        "가릴 수 없음"
+      ],
+      "title": "CrossResult",
+      "type": "string"
+    },
+    "CrossVerdict": {
+      "additionalProperties": false,
+      "description": "등록된 발견 하나를 디스어셈블리에 견준 결과.",
+      "properties": {
+        "address": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Address"
+        },
+        "finding_id": {
+          "pattern": "^F-\\d{6}$",
+          "title": "Finding Id",
+          "type": "string"
+        },
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "result": {
+          "$ref": "#/$defs/CrossResult"
+        }
+      },
+      "required": [
+        "finding_id",
+        "result",
+        "address",
+        "reason"
+      ],
+      "title": "CrossVerdict",
+      "type": "object"
+    },
+    "FindingDraft": {
+      "additionalProperties": false,
+      "properties": {
+        "capability": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PrimitiveSide"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "category": {
+          "minLength": 1,
+          "title": "Category",
+          "type": "string"
+        },
+        "constraints": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Constraints"
+        },
+        "entry_kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Entry Kind"
+        },
+        "flows_to": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FlowsTo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/InputSource"
+          },
+          "title": "Inputs",
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/FindingKind"
+        },
+        "line_end": {
+          "minimum": 1,
+          "title": "Line End",
+          "type": "integer"
+        },
+        "line_start": {
+          "minimum": 1,
+          "title": "Line Start",
+          "type": "integer"
+        },
+        "precondition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PrimitiveSide"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rationale": {
+          "minLength": 1,
+          "title": "Rationale",
+          "type": "string"
+        },
+        "snippet": {
+          "minLength": 1,
+          "title": "Snippet",
+          "type": "string"
+        },
+        "trust_assumption": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Trust Assumption"
+        },
+        "unit_id": {
+          "pattern": "^U-\\d{6,}$",
+          "title": "Unit Id",
+          "type": "string"
+        },
+        "unverified": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unverified",
+          "type": "array"
+        },
+        "verified": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Verified",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "category",
+        "unit_id",
+        "line_start",
+        "line_end",
+        "snippet",
+        "rationale",
+        "precondition",
+        "capability",
+        "constraints",
+        "trust_assumption",
+        "inputs",
+        "flows_to",
+        "entry_kind",
+        "verified",
+        "unverified"
+      ],
+      "title": "FindingDraft",
+      "type": "object"
+    },
+    "FindingKind": {
+      "enum": [
+        "부실 코드",
+        "진입점",
+        "영향 지점",
+        "알려진 취약점"
+      ],
+      "title": "FindingKind",
+      "type": "string"
+    },
+    "FlowTarget": {
+      "description": "REV-31: `조력` 갈래의 값이나 상태가 흘러가는 곳.",
+      "enum": [
+        "길이",
+        "인덱스",
+        "포인터",
+        "할당 크기",
+        "해제 시점",
+        "명령 문자열",
+        "경로",
+        "인증·권한 판단",
+        "비밀값",
+        "미상"
+      ],
+      "title": "FlowTarget",
+      "type": "string"
+    },
+    "FlowsTo": {
+      "additionalProperties": false,
+      "description": "REV-31: `조력` 갈래의 발견이 닿는 곳과 그렇게 본 근거.",
+      "properties": {
+        "basis": {
+          "minLength": 1,
+          "title": "Basis",
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/FlowTarget"
+        }
+      },
+      "required": [
+        "target",
+        "basis"
+      ],
+      "title": "FlowsTo",
+      "type": "object"
+    },
+    "InputKind": {
+      "description": "REV-30: 전제가 기대는 값의 출처.",
+      "enum": [
+        "인자",
+        "인자가 가리키는 메모리",
+        "전역 변수",
+        "읽어 들인 외부 데이터",
+        "다른 함수의 반환값",
+        "미상"
+      ],
+      "title": "InputKind",
+      "type": "string"
+    },
+    "InputSource": {
+      "additionalProperties": false,
+      "description": "REV-30: 전제가 기대는 값 하나의 출처.\n\n`index`는 인자의 번호(1부터)이고 `인자`, `인자가 가리키는 메모리`에 적는다. `name`은 전역\n변수의 이름이거나, 값을 돌려준 함수 또는 외부 데이터를 읽어 들인 함수의 이름이다.",
+      "properties": {
+        "index": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Index"
+        },
+        "kind": {
+          "$ref": "#/$defs/InputKind"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Name"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Note"
+        }
+      },
+      "required": [
+        "kind",
+        "index",
+        "name",
+        "note"
+      ],
+      "title": "InputSource",
+      "type": "object"
+    },
+    "PrimitiveSide": {
+      "additionalProperties": false,
+      "description": "REV-16, REV-21: 전제 또는 능력. 표준 태그와 설명으로 적는다.",
+      "properties": {
+        "tag": {
+          "minLength": 1,
+          "title": "Tag",
+          "type": "string"
+        },
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag",
+        "text"
+      ],
+      "title": "PrimitiveSide",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "new_findings": {
+      "items": {
+        "$ref": "#/$defs/FindingDraft"
+      },
+      "title": "New Findings",
+      "type": "array"
+    },
+    "verdicts": {
+      "items": {
+        "$ref": "#/$defs/CrossVerdict"
+      },
+      "title": "Verdicts",
+      "type": "array"
+    }
+  },
+  "required": [
+    "verdicts",
+    "new_findings"
+  ],
+  "title": "CrossCheckOutput",
+  "type": "object"
+}

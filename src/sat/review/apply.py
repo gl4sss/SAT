@@ -14,17 +14,23 @@ from sat.models.records import (
     Finding,
     FindingKind,
     FindingStatus,
+    FlowsTo,
+    FlowTarget,
+    InputKind,
+    InputSource,
     Location,
     Origin,
     PrimitiveSide,
     RequestType,
     ReviewRecord,
     ReviewUnit,
+    Tier,
     sha256_text,
 )
 from sat.models.worker_io import FindingDraft, ReviewOutput
 from sat.project import Project
 from sat.review.chunker import SourceCache
+from sat.review.tiers import tier_of
 from sat.userreq.requests import OPTION_SKIP, OPTION_SUPPLIED, UNOBTAINED_KEY
 
 STAGE = "S2"
@@ -98,19 +104,28 @@ def register_finding(
 ) -> tuple[str, bool]:
     """발견을 등록한다. 이미 같은 발견이 있으면 그 ID를 돌려준다. (ID, 새로 등록했는지)"""
     store = project.store
+    category, tier, flows_to = draft.category, None, None
+    if draft.kind is FindingKind.SLOPPY:
+        # REV-31: 갈래는 분류에서 기계적으로 정한다. 표에 있는 분류는 표의 이름으로 맞춘다.
+        tier, category = tier_of(draft.category, project.config)
+        flows_to = draft.flows_to if tier is Tier.ASSIST else None
     finding = Finding(
         id="F-000000",
         kind=draft.kind,
-        category=draft.category,
+        category=category,
         location=[make_location(unit, draft.line_start, draft.line_end, source)],
         rationale=draft.rationale,
         precondition=draft.precondition,
         capability=draft.capability,
         constraints=draft.constraints,
         trust_assumption=draft.trust_assumption,
+        tier=tier,
+        flows_to=flows_to,
+        inputs=draft.inputs,
+        entry_kind=draft.entry_kind if draft.kind is FindingKind.ENTRY else None,
         verified=draft.verified,
         unverified=draft.unverified,
-        group_id=group_id(draft.kind, draft.category, draft),
+        group_id=group_id(draft.kind, category, draft),
         origin=origin,
     )
     existing = find_same(project, finding)
@@ -150,9 +165,18 @@ def apply_review(
     stats = {"findings": 0, "merged": 0, "units_done": 0}
     by_unit: dict[str, list[str]] = {unit_id: [] for unit_id in units}
     new_sloppy: dict[str, list[str]] = {unit_id: [] for unit_id in units}
+    skipped: dict[str, dict[str, int]] = {unit_id: {} for unit_id in units}
 
     for draft in output.findings:
         unit = records[draft.unit_id]
+        if draft.kind is FindingKind.SLOPPY:
+            tier, category = tier_of(draft.category, project.config)
+            if tier is Tier.OTHER:
+                # REV-31: `그 밖` 갈래의 분류로 적힌 것은 등록하지 않고 수만 남긴다.
+                counts = skipped[draft.unit_id]
+                counts[category] = counts.get(category, 0) + 1
+                stats["skipped_other"] = stats.get("skipped_other", 0) + 1
+                continue
         finding_id, created = register_finding(project, draft, unit, source, origin)
         by_unit[draft.unit_id].append(finding_id)
         stats["findings" if created else "merged"] += 1
@@ -173,9 +197,13 @@ def apply_review(
             snippet=suspect.text,
             rationale=f"코드 안에 검토자에게 지시하는 형태의 텍스트가 있다: {suspect.text[:200]}",
             precondition=PrimitiveSide(
-                tag=OTHER_TAG, text="앱의 코드나 문자열에 글을 심을 수 있다"
+                tag=OTHER_TAG, text="대상의 코드나 문자열에 글을 심을 수 있다"
             ),
             capability=PrimitiveSide(tag=OTHER_TAG, text="자동 검토 도구의 판정을 바꾸려 시도한다"),
+            inputs=[InputSource(kind=InputKind.UNKNOWN, note="대상 바이너리에 든 문자열이다")],
+            flows_to=FlowsTo(
+                target=FlowTarget.UNKNOWN, basis="대상의 코드가 아니라 검토 도구를 겨냥한 글이다"
+            ),
             verified=["해당 줄에 지시문 형태의 텍스트가 있다"],
             unverified=["의도된 것인지는 알 수 없다"],
         )
@@ -190,17 +218,18 @@ def apply_review(
         unit = records.get(signal.unit_id)
         if unit is None:
             continue
-        # REV-13: 동적 로딩이나 추가 다운로드의 징후는 미확보 코드로 등록하고 자료를 요청한다.
+        # REV-13: 실행 중에 코드를 들여오는 징후는 미확보 코드로 등록하고 자료를 요청한다.
         project.requests.create(
             type=RequestType.MATERIAL,
             reason=(
-                f"검토 중 정적으로 얻을 수 없는 코드의 징후를 발견했다. {unit.symbol} "
+                f"검토 중 실행 중에 코드를 들여오는 징후를 발견했다. {unit.symbol} "
                 f"({unit.bundle_path} {signal.line_start}-{signal.line_end}행): {signal.rationale}"
             ),
             todo=(
-                "앱을 직접 실행해 얻은 해당 코드를 `sat add <프로젝트> <파일>`로 넣은 뒤 "
+                "들여오는 코드(이름으로 올리는 다른 라이브러리, 내려받아 실행하는 파일)를 따로 "
+                "얻었으면 `sat add <프로젝트> <파일>`로 넣은 뒤 "
                 f"`{OPTION_SUPPLIED}`을 고르고 추출을 다시 실행한다. 얻을 수 없으면 "
-                f"`{OPTION_SKIP}`을 고른다."
+                f"`{OPTION_SKIP}`을 고른다. SAT는 대상을 실행하지 않으므로 스스로 얻지 않는다."
             ),
             options=[OPTION_SUPPLIED, OPTION_SKIP],
             affected_units=[signal.unit_id],
@@ -220,6 +249,9 @@ def apply_review(
             call_check=call_checks[result.unit_id],
             finding_ids=sorted(set(by_unit[result.unit_id])),
             new_finding_ids=sorted(new_sloppy[result.unit_id]) if mode == MODE_RECHECK else [],
+            decompiler_doubts=[doubt for doubt in result.decompiler_doubts if doubt.strip()],
+            entry_candidate=result.entry_candidate,
+            skipped_categories=dict(sorted(skipped[result.unit_id].items())),
             started_at=started_at,
             finished_at=store.now(),
         )
@@ -237,4 +269,13 @@ def apply_review(
         if done_parts >= unit["parts"]:
             store.mark_unit_reviewed(result.unit_id)
             stats["units_done"] += 1
+    if stats.get("skipped_other"):
+        totals: dict[str, int] = {}
+        for counts in skipped.values():
+            for category, count in counts.items():
+                totals[category] = totals.get(category, 0) + count
+        store.log_event(
+            "other_tier_skipped",
+            {"work_unit": work_unit_id, "by_category": dict(sorted(totals.items()))},
+        )
     return stats

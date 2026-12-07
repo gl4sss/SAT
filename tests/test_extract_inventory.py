@@ -9,11 +9,12 @@ import zipfile
 
 import pytest
 
+from elfbuild import shared_object
 from sat.extract.base import ExtractionError, ExtractionResult, UnitDraft, sha256_file
 from sat.extract.filetypes import FileType, detect
 from sat.extract.inventory import add_target, disk_paths, load_entries, run_inventory
 from sat.extract.pipeline import run_extraction
-from sat.models.records import CodeKind, Scope, UnitKind
+from sat.models.records import CodeKind, NativeLocation, Scope, SourceKind, UnitKind
 from sat.orchestrator import stages
 from sat.project import create_project
 
@@ -335,37 +336,63 @@ def test_changed_input_is_detected(project, tmp_path):
 # ---------------------------------------------------------------- 추출 흐름
 
 
-class FakeDexExtractor:
-    """DEX마다 메서드 두 개짜리 소스를 내는 가짜 추출기."""
+class FakeNativeExtractor:
+    """ELF마다 함수 두 개짜리 의사코드를 내는 가짜 추출기."""
 
-    name = "fake-dex"
+    name = "fake-native"
 
     def select(self, files):
-        return [f for f in files if f.file_type is FileType.DEX]
+        return [f for f in files if f.file_type is FileType.ELF]
 
     def run(self, ctx, files):
         result = ExtractionResult()
         for entry in files:
-            bundle_path = f"extracted/java/{entry.target}/A.java"
-            path = ctx.local(bundle_path)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            if not path.exists():
-                path.write_text("class A {\n  void b() {}\n  void a() {}\n}\n")
-            for line, name in ((3, "A.a()V"), (2, "A.b()V")):  # 일부러 순서를 뒤집어 낸다
+            base = f"extracted/native/{entry.sha256[:16]}"
+            pseudo, asm = f"{base}/pseudo/part-0001.c", f"{base}/asm/part-0001.s"
+            for bundle_path, text in (
+                (pseudo, "void b() {}\nvoid a() {}\n"),
+                (asm, "00001000  RET\n00001040  RET\n"),
+            ):
+                path = ctx.local(bundle_path)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if not path.exists():
+                    path.write_text(text, encoding="utf-8")
+            # 일부러 순서를 뒤집어 낸다.
+            for line, name, address in ((2, "a", 0x1040), (1, "b", 0x1000)):
                 result.units.append(
                     UnitDraft(
-                        kind=UnitKind.METHOD,
-                        code_kind=CodeKind.JAVA,
-                        bundle_path=bundle_path,
+                        kind=UnitKind.NATIVE_FUNCTION,
+                        code_kind=CodeKind.NATIVE,
+                        bundle_path=pseudo,
                         line_start=line,
                         line_end=line,
-                        symbol=name,
+                        symbol=f"{name}@{address:#x}",
                         container_path=entry.container_path,
                         line_count=1,
+                        native=NativeLocation(
+                            library=entry.inner_path,
+                            virtual_address=address,
+                            file_offset=address,
+                            binary_sha256=entry.sha256,
+                            size=4,
+                            asm_path=asm,
+                            asm_line_start=line,
+                            asm_line_end=line,
+                            source_kind=SourceKind.PSEUDO,
+                        ),
                     )
                 )
             result.file_scopes[entry.container_path] = (Scope.IN_SCOPE, "가짜 추출")
         return result
+
+
+def library(name: str) -> bytes:
+    """이름마다 내용이 다른 공유 객체."""
+    return shared_object(soname=name).build()
+
+
+def firmware(**more: bytes) -> bytes:
+    return make_zip({"lib/libfoo.so": library("libfoo.so"), **more})
 
 
 def unit_listing(project) -> list[tuple[str, str, int]]:
@@ -374,64 +401,72 @@ def unit_listing(project) -> list[tuple[str, str, int]]:
 
 
 def test_unit_ids_do_not_depend_on_the_order_extractors_emit(project, tmp_path):
-    add(project, tmp_path, "app.apk", make_zip({"classes.dex": DEX}))
-    summary = run_extraction(project, [FakeDexExtractor()])
-    assert summary.units_added == {"fake-dex": 2}
-    assert unit_listing(project) == [("U-000001", "A.b()V", 2), ("U-000002", "A.a()V", 3)]
+    add(project, tmp_path, "firmware.zip", firmware())
+    summary = run_extraction(project, [FakeNativeExtractor()])
+    assert summary.units_added == {"fake-native": 2}
+    assert unit_listing(project) == [("U-000001", "b@0x1000", 1), ("U-000002", "a@0x1040", 2)]
     assert summary.unclassified_files == 0
+    unit = project.store.get_unit("U-000001")
+    assert (unit.kind, unit.code_kind) == (UnitKind.NATIVE_FUNCTION, CodeKind.NATIVE)
+    assert unit.container_path == "firmware.zip!/lib/libfoo.so"
+    assert (unit.native.library, unit.native.virtual_address) == ("lib/libfoo.so", 0x1000)
 
 
 def test_extraction_reports_what_it_is_doing(project, tmp_path):
     """디컴파일은 오래 걸린다. 지금 무엇을 하는지 알리고, 이력에 추출기의 이름을 남긴다."""
     from sat.resume import resume_summary
 
-    add(project, tmp_path, "app.apk", make_zip({"classes.dex": DEX}))
+    add(project, tmp_path, "firmware.zip", firmware())
     lines: list[str] = []
-    run_extraction(project, [FakeDexExtractor()], progress=lines.append)
+    run_extraction(project, [FakeNativeExtractor()], progress=lines.append)
     assert lines[0] == "대상을 풀어 파일 목록을 만든다"
-    assert "추출기 fake-dex 시작: 파일 1개" in lines
-    assert any(line.startswith("추출기 fake-dex 끝: 새 검토 단위 2개") for line in lines)
+    assert "대상 바이너리를 정한다" in lines
+    assert "추출기 fake-native 시작: 파일 1개" in lines
+    assert any(line.startswith("추출기 fake-native 끝: 새 검토 단위 2개") for line in lines)
     kinds = [
         row["kind"]
         for row in project.store.conn.execute("SELECT kind FROM events ORDER BY id")
         if row["kind"].startswith("extractor_")
     ]
     assert kinds == ["extractor_started", "extractor_finished"]
-    # 추출기는 여럿이 차례로 돈다. 이력의 말에 어느 추출기인지가 들어간다.
-    project.store.log_event("extractor_started", {"extractor": "dex", "files": 3})
-    assert resume_summary(project).last_event == "추출기를 시작함 (dex)"
+    # 추출기는 여럿이 차례로 돌 수 있다. 이력의 말에 어느 추출기인지가 들어간다.
+    project.store.log_event("extractor_started", {"extractor": "native", "files": 3})
+    assert resume_summary(project).last_event == "추출기를 시작함 (native)"
 
 
 def test_same_input_gives_the_same_unit_list(tmp_path):
     """NFR-01."""
     listings = []
+    data = firmware(**{"res/a.png": PNG, "lib/libbar.so": library("libbar.so")})
     for name in ("one", "two"):
         with create_project(tmp_path / name, "demo") as p:
-            add(p, tmp_path, "app.apk", make_zip({"classes.dex": DEX, "res/a.png": PNG}))
-            run_extraction(p, [FakeDexExtractor()])
+            add(p, tmp_path, "firmware.zip", data)
+            run_extraction(p, [FakeNativeExtractor()])
             listings.append(unit_listing(p))
+    assert len(listings[0]) == 4
     assert listings[0] == listings[1]
 
 
 def test_extracting_again_adds_nothing(project, tmp_path):
-    add(project, tmp_path, "app.apk", make_zip({"classes.dex": DEX}))
-    run_extraction(project, [FakeDexExtractor()])
-    again = run_extraction(project, [FakeDexExtractor()])
-    assert again.units_added == {"fake-dex": 0}
+    add(project, tmp_path, "firmware.zip", firmware())
+    run_extraction(project, [FakeNativeExtractor()])
+    again = run_extraction(project, [FakeNativeExtractor()])
+    assert again.units_added == {"fake-native": 0}
     assert len(project.store.list_unit_ids()) == 2
 
 
 def test_new_code_supplied_later_gets_new_ids_and_keeps_old_ones(project, tmp_path):
     """COV-08, OPS-03: 사용자가 자료를 추가로 공급한 경우."""
-    add(project, tmp_path, "app.apk", make_zip({"classes.dex": DEX}))
-    run_extraction(project, [FakeDexExtractor()])
+    add(project, tmp_path, "firmware.zip", firmware())
+    run_extraction(project, [FakeNativeExtractor()])
     before = unit_listing(project)
     project.store.set_meta(stages.META_STAGE, "S3")
 
-    add(project, tmp_path, "dumped.dex", DEX + b"more")
-    summary = run_extraction(project, [FakeDexExtractor()])
+    add(project, tmp_path, "libextra.so", library("libextra.so"))
+    summary = run_extraction(project, [FakeNativeExtractor()])
 
     after = unit_listing(project)
     assert after[:2] == before
     assert [u[0] for u in after[2:]] == ["U-000003", "U-000004"]
+    assert project.store.get_unit("U-000003").container_path == "libextra.so!/libextra.so"
     assert summary.stage == "S2"  # 분모가 늘어 코드 검토 단계로 돌아간다

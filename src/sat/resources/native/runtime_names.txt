@@ -1,0 +1,154 @@
+# 런타임 코드의 이름 꼴 (SCP-05, SCP-13).
+#
+# 한 줄에 `이름 패턴 <공백> 범주`를 적는다. 패턴에는 * ? [..]를 쓸 수 있고 대소문자를 가린다.
+# 함수의 이름과, 풀어 쓴 C++ 이름 양쪽에 견준다. 이름이 지워져 디컴파일러가 지은 이름
+# (`sub_…`)인 함수에는 견주지 않는다. 그런 함수는 가릴 수 없으므로 자체 코드로 둔다.
+# 범주: 시작·종료 코드, 컴파일러 보조 함수, C 표준 라이브러리, C++ 표준 라이브러리.
+# 사용자가 고칠 수 있다. 프로젝트 설정의 scope.runtime_names로 더할 수 있다.
+
+# 시작·종료 코드
+_start                      시작·종료 코드
+_init                       시작·종료 코드
+_fini                       시작·종료 코드
+.init_proc                  시작·종료 코드
+.term_proc                  시작·종료 코드
+__libc_csu_init             시작·종료 코드
+__libc_csu_fini             시작·종료 코드
+__libc_start_main           시작·종료 코드
+__libc_init                 시작·종료 코드
+deregister_tm_clones        시작·종료 코드
+register_tm_clones          시작·종료 코드
+__do_global_dtors_aux       시작·종료 코드
+__do_global_ctors_aux       시작·종료 코드
+frame_dummy                 시작·종료 코드
+call_weak_fn                시작·종료 코드
+__on_dlclose                시작·종료 코드
+__on_dlclose_late           시작·종료 코드
+__atexit_handler_wrapper    시작·종료 코드
+__gmon_start__              시작·종료 코드
+_dl_relocate_static_pie     시작·종료 코드
+
+# 컴파일러 보조 함수
+__stack_chk_fail            컴파일러 보조 함수
+__stack_chk_fail_local      컴파일러 보조 함수
+__aeabi_*                   컴파일러 보조 함수
+__gnu_*                     컴파일러 보조 함수
+__udivsi3                   컴파일러 보조 함수
+__divsi3                    컴파일러 보조 함수
+__umodsi3                   컴파일러 보조 함수
+__modsi3                    컴파일러 보조 함수
+__udivdi3                   컴파일러 보조 함수
+__divdi3                    컴파일러 보조 함수
+__umoddi3                   컴파일러 보조 함수
+__moddi3                    컴파일러 보조 함수
+__udivmoddi4                컴파일러 보조 함수
+__divmoddi4                 컴파일러 보조 함수
+__udivti3                   컴파일러 보조 함수
+__divti3                    컴파일러 보조 함수
+__umodti3                   컴파일러 보조 함수
+__modti3                    컴파일러 보조 함수
+__multi3                    컴파일러 보조 함수
+__muldi3                    컴파일러 보조 함수
+__ashldi3                   컴파일러 보조 함수
+__ashrdi3                   컴파일러 보조 함수
+__lshrdi3                   컴파일러 보조 함수
+__clzsi2                    컴파일러 보조 함수
+__clzdi2                    컴파일러 보조 함수
+__ctzsi2                    컴파일러 보조 함수
+__ctzdi2                    컴파일러 보조 함수
+__popcountsi2               컴파일러 보조 함수
+__popcountdi2               컴파일러 보조 함수
+__fix*                      컴파일러 보조 함수
+__float*                    컴파일러 보조 함수
+__extend*                   컴파일러 보조 함수
+__trunc*                    컴파일러 보조 함수
+__add[sdt]f3                컴파일러 보조 함수
+__sub[sdt]f3                컴파일러 보조 함수
+__mul[sdt]f3                컴파일러 보조 함수
+__div[sdt]f3                컴파일러 보조 함수
+__cmp[sdt]f2                컴파일러 보조 함수
+__eq[sdt]f2                 컴파일러 보조 함수
+__ne[sdt]f2                 컴파일러 보조 함수
+__lt[sdt]f2                 컴파일러 보조 함수
+__le[sdt]f2                 컴파일러 보조 함수
+__gt[sdt]f2                 컴파일러 보조 함수
+__ge[sdt]f2                 컴파일러 보조 함수
+__unord[sdt]f2              컴파일러 보조 함수
+__atomic_*                  컴파일러 보조 함수
+__sync_*                    컴파일러 보조 함수
+__aarch64_*                 컴파일러 보조 함수
+__clear_cache               컴파일러 보조 함수
+__emutls_*                  컴파일러 보조 함수
+__tls_get_addr              컴파일러 보조 함수
+__x86.get_pc_thunk.*        컴파일러 보조 함수
+__cxa_*                     컴파일러 보조 함수
+__gxx_personality_*         컴파일러 보조 함수
+__gcc_personality_*         컴파일러 보조 함수
+_Unwind_*                   컴파일러 보조 함수
+__register_frame*           컴파일러 보조 함수
+__deregister_frame*         컴파일러 보조 함수
+__cxx_global_var_init*      컴파일러 보조 함수
+_GLOBAL__sub_I_*            컴파일러 보조 함수
+_GLOBAL__I_*                컴파일러 보조 함수
+__clang_call_terminate      컴파일러 보조 함수
+__ubsan_*                   컴파일러 보조 함수
+__asan_*                    컴파일러 보조 함수
+__sanitizer_*               컴파일러 보조 함수
+__cfi_*                     컴파일러 보조 함수
+__scudo_*                   컴파일러 보조 함수
+
+# C++ 표준 라이브러리 (올려 쓴 이름과 풀어 쓴 이름)
+_ZNSt*                      C++ 표준 라이브러리
+_ZNKSt*                     C++ 표준 라이브러리
+_ZSt*                       C++ 표준 라이브러리
+_ZdlPv*                     C++ 표준 라이브러리
+_ZdaPv*                     C++ 표준 라이브러리
+_Znwm*                      C++ 표준 라이브러리
+_Znam*                      C++ 표준 라이브러리
+_Znwj*                      C++ 표준 라이브러리
+_Znaj*                      C++ 표준 라이브러리
+_ZTv0_n*_NSt*               C++ 표준 라이브러리
+_ZN9__gnu_cxx*              C++ 표준 라이브러리
+_ZN10__cxxabiv1*            C++ 표준 라이브러리
+std::*                      C++ 표준 라이브러리
+__gnu_cxx::*                C++ 표준 라이브러리
+__cxxabiv1::*               C++ 표준 라이브러리
+operator new*               C++ 표준 라이브러리
+operator delete*            C++ 표준 라이브러리
+
+# C 표준 라이브러리 (정적으로 링크되어 이름이 남은 것)
+memcpy                      C 표준 라이브러리
+memmove                     C 표준 라이브러리
+memset                      C 표준 라이브러리
+memcmp                      C 표준 라이브러리
+memchr                      C 표준 라이브러리
+memrchr                     C 표준 라이브러리
+strlen                      C 표준 라이브러리
+strnlen                     C 표준 라이브러리
+strcpy                      C 표준 라이브러리
+strncpy                     C 표준 라이브러리
+strcat                      C 표준 라이브러리
+strncat                     C 표준 라이브러리
+strcmp                      C 표준 라이브러리
+strncmp                     C 표준 라이브러리
+strchr                      C 표준 라이브러리
+strrchr                     C 표준 라이브러리
+strstr                      C 표준 라이브러리
+strdup                      C 표준 라이브러리
+strtol                      C 표준 라이브러리
+strtoul                     C 표준 라이브러리
+strtoll                     C 표준 라이브러리
+strtoull                    C 표준 라이브러리
+strtod                      C 표준 라이브러리
+malloc                      C 표준 라이브러리
+calloc                      C 표준 라이브러리
+realloc                     C 표준 라이브러리
+free                        C 표준 라이브러리
+abort                       C 표준 라이브러리
+atexit                      C 표준 라이브러리
+qsort                       C 표준 라이브러리
+bsearch                     C 표준 라이브러리
+__mem*_chk                  C 표준 라이브러리
+__str*_chk                  C 표준 라이브러리
+__errno_location            C 표준 라이브러리
+__errno                     C 표준 라이브러리

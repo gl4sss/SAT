@@ -9,7 +9,10 @@ from pydantic import BaseModel
 
 from sat.models.records import (
     Assessment,
+    Binary,
     Chain,
+    Component,
+    EntryCandidate,
     EscalationRecord,
     Evaluation,
     Finding,
@@ -20,8 +23,10 @@ from sat.models.records import (
     UserRequest,
 )
 from sat.models.worker_io import (
+    CrossCheckOutput,
     EscalateOutput,
     GroupOutput,
+    PolicyOutput,
     ReportOutput,
     ReviewOutput,
     TriageOutput,
@@ -39,11 +44,16 @@ SCHEMAS: dict[str, type[BaseModel]] = {
     "user_request": UserRequest,
     "run": Run,
     "evaluation": Evaluation,
+    "binary": Binary,
+    "entry_candidate": EntryCandidate,
+    "component": Component,
     "worker_review_output": ReviewOutput,
+    "worker_crosscheck_output": CrossCheckOutput,
     "worker_escalate_output": EscalateOutput,
     "worker_report_output": ReportOutput,
     "worker_group_output": GroupOutput,
     "worker_triage_output": TriageOutput,
+    "worker_policy_output": PolicyOutput,
 }
 
 

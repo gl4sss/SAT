@@ -34,6 +34,27 @@
       "title": "CallCheck",
       "type": "object"
     },
+    "EntryVerdict": {
+      "additionalProperties": false,
+      "description": "REV-29: 진입점 후보인 함수를 진입점으로 보는지와 그 사유.",
+      "properties": {
+        "is_entry": {
+          "title": "Is Entry",
+          "type": "boolean"
+        },
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "is_entry",
+        "reason"
+      ],
+      "title": "EntryVerdict",
+      "type": "object"
+    },
     "Verdict": {
       "enum": [
         "이상 없음",
@@ -54,6 +75,24 @@
       },
       "title": "Calls Reported",
       "type": "array"
+    },
+    "decompiler_doubts": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Decompiler Doubts",
+      "type": "array"
+    },
+    "entry_candidate": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EntryVerdict"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "finding_ids": {
       "items": {
@@ -83,6 +122,13 @@
       "minLength": 1,
       "title": "Session Id",
       "type": "string"
+    },
+    "skipped_categories": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Skipped Categories",
+      "type": "object"
     },
     "started_at": {
       "title": "Started At",

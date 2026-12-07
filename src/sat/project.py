@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import os
 import re
+import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from sat.config import CONFIG_FILENAME, Config, default_config_toml, load_config
+from sat.config import CONFIG_FILENAME, Config, ConfigError, default_config_toml, load_config
 from sat.orchestrator.queue import WorkQueue
 from sat.orchestrator.stages import (
     Coverage,
@@ -121,6 +122,8 @@ class ProjectSummary:
     coverage: Coverage
     last_activity: str | None
     pending_requests: int
+    # 프로젝트를 읽지 못한 사유. 설정 파일이 지금의 형식과 다르거나 상태 저장소가 깨진 때이다.
+    error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -164,6 +167,20 @@ def list_projects(root: Path) -> list[ProjectSummary]:
     for directory in sorted(root.iterdir()):
         if not (directory / STATE_FILENAME).is_file():
             continue
-        with open_project(root, directory.name) as project:
-            summaries.append(summarize(project))
+        try:
+            with open_project(root, directory.name) as project:
+                summaries.append(summarize(project))
+        except (ConfigError, ProjectError, sqlite3.Error, ValueError, KeyError) as exc:
+            # 읽지 못하는 프로젝트 하나 때문에 목록 전체가 막히면 안 된다. 사유와 함께 올린다.
+            summaries.append(
+                ProjectSummary(
+                    name=directory.name,
+                    targets=(),
+                    stage=Stage.S1,
+                    coverage=Coverage(percent=0.0, done_units=0, total_units=0),
+                    last_activity=None,
+                    pending_requests=0,
+                    error=str(exc).splitlines()[0],
+                )
+            )
     return summaries

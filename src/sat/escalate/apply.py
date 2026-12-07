@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from sat.escalate.overlap import IMPACT_ORDER, LIKELIHOOD_ORDER, grades, link_set
 from sat.escalate.prompt import KIND_ESCALATE, KIND_REEVAL
-from sat.escalate.validate import EscalateCheck, units_overlapping
+from sat.escalate.status import attacker_standing, chain_status
+from sat.escalate.validate import ChainExtras, EscalateCheck, units_overlapping
 from sat.models.records import (
     Assessment,
     Chain,
@@ -17,7 +18,6 @@ from sat.models.records import (
     EscalationRecord,
     FindingKind,
     FindingStatus,
-    Likelihood,
     MissingLink,
     OpenMissingLink,
     Origin,
@@ -29,7 +29,6 @@ from sat.review.chunker import SourceCache
 
 STAGE = "S3"
 REASON_NOT_REESTABLISHED = "다시 평가했으나 성립하지 않았다"
-REASON_LOW_GRADE = "빠진 고리는 없으나 발생 가능성이 `{grade}`이다"
 
 
 def find_overlapping(project: Project, draft) -> str | None:
@@ -52,17 +51,56 @@ def find_overlapping(project: Project, draft) -> str | None:
     return None
 
 
-def chain_status(likelihood: Likelihood, has_missing: bool) -> tuple[ChainStatus, str | None]:
-    """체인의 상태와 그 사유.
+def _mark_patch_checked(project: Project, links: list[ChainLink]) -> None:
+    """ESC-16, SCP-18: 알려진 취약점을 확인된 고리로 쓴 것은 수정 여부를 원문으로 확인한 것이다.
 
-    빠진 고리가 없어도, 도달 경로를 확인하지 못했거나(`가능`) 방어 코드를 확인한(`낮음`) 체인은
-    성립한 것이 아니다 (요구 명세서 6.1절).
+    검증이 근거 위치가 있는 것만 확인된 고리로 받았다. 여기서는 그 사실을 발견에 남긴다.
     """
-    if has_missing:
-        return ChainStatus.NOT_ESTABLISHED, None
-    if likelihood in (Likelihood.POSSIBLE, Likelihood.LOW):
-        return ChainStatus.NOT_ESTABLISHED, REASON_LOW_GRADE.format(grade=likelihood.value)
-    return ChainStatus.ESTABLISHED, None
+    from sat.extract.osv import UNVERIFIED_BACKPORT, UNVERIFIED_PATCH, UNVERIFIED_REACH
+
+    settled = (UNVERIFIED_BACKPORT, UNVERIFIED_PATCH, UNVERIFIED_REACH)
+    store = project.store
+    for link in links:
+        if not link.verified or link.evidence is None:
+            continue
+        finding = store.get_finding(link.finding_id)
+        if finding is None or finding.kind is not FindingKind.KNOWN_VULN:
+            continue
+        if finding.known_vuln is None or finding.known_vuln.patch_checked:
+            continue
+        vuln = finding.known_vuln.model_copy(update={"patch_checked": True})
+        note = (
+            f"수정 여부를 원문으로 확인함: {link.evidence.bundle_path} "
+            f"{link.evidence.line_start}-{link.evidence.line_end}행"
+        )
+        store.save_finding(
+            finding.model_copy(
+                update={
+                    "known_vuln": vuln,
+                    "verified": [*finding.verified, note],
+                    "unverified": [u for u in finding.unverified if u not in settled],
+                }
+            )
+        )
+
+
+def apply_policy(project: Project, wu: WorkUnit, check: EscalateCheck) -> list[str]:
+    """SRF-15: 체인의 범위 판정만 바꾼다. 상태와 등급은 건드리지 않는다."""
+    store = project.store
+    changed = []
+    for chain_id, verdict in sorted(check.policy_verdicts.items()):
+        chain = store.get_chain(chain_id)
+        if chain is None or chain.policy_scope == verdict:
+            continue
+        store.save_chain(
+            chain.model_copy(update={"policy_scope": verdict, "updated_at": store.now()})
+        )
+        changed.append(chain_id)
+    store.log_event(
+        "policy_rejudged",
+        {"work_unit": wu.id, "chains": changed, "dropped": check.dropped_fields},
+    )
+    return changed
 
 
 def _covering(chains, key: tuple[str, ...], draft) -> Chain | None:
@@ -85,6 +123,7 @@ def _covering(chains, key: tuple[str, ...], draft) -> Chain | None:
 def _signature(chain: Chain) -> tuple:
     return (
         chain.status,
+        chain.attacker_standing,
         chain.likelihood.grade,
         chain.impact.grade,
         tuple(link.finding_id for link in chain.links),
@@ -167,6 +206,7 @@ def apply_escalation(
     changed = bool(created_findings)
 
     for index, draft in enumerate(output.chains):
+        extras = check.extras.get(index) or ChainExtras()
         links = [
             ChainLink(
                 finding_id=resolve(link.finding_id),
@@ -174,15 +214,38 @@ def apply_escalation(
                 gains=link.gains,
                 verified=link.verified,
                 evidence=link.evidence,
+                asm_range=extras.asm_ranges.get(number),
             )
-            for link in draft.links
+            for number, link in enumerate(draft.links)
         ]
+        _mark_patch_checked(project, links)
         missing = [to_missing(m) for m in output.missing_links if m.chain_index == index]
         key = tuple(link.finding_id for link in links)
         replaces = draft.replaces
-        status, reason = chain_status(draft.likelihood.grade, bool(missing))
+        # ESC-26, SRF-17: 상태와 공격자 구분은 워커가 적은 필드로 여기서 정한다.
+        status, reason = chain_status(
+            draft.likelihood.grade, len(missing), draft.controller, extras.assumptions
+        )
+        standing = attacker_standing(
+            status,
+            draft.attacker_model,
+            extras.assumptions,
+            project.config.escalate.reportable_attackers,
+        )
         holds = status is ChainStatus.ESTABLISHED
         previous = store.get_chain(replaces) if replaces else existing.get(key)
+        twin = existing.get(key)
+        if (
+            replaces
+            and twin is not None
+            and twin.id != replaces
+            and twin.status is not ChainStatus.NEEDS_REEVALUATION
+        ):
+            # 고쳐 쓴 고리가 다른 체인과 똑같다. 같은 고리의 체인을 둘 두지 않고 그 체인으로 친다.
+            # 다시 평가하던 대상은 아래에서 성립하지 않은 것으로 닫힌다 (ESC-17).
+            merged_chains.append(twin.id)
+            index_to_id[index] = twin.id
+            continue
         if (
             payload["kind"] == KIND_ESCALATE
             and replaces
@@ -227,6 +290,16 @@ def apply_escalation(
             hypothesis=draft.hypothesis,
             attacker_model=draft.attacker_model,
             entry_surfaces=list(dict.fromkeys(draft.entry_surfaces)),
+            controller=draft.controller,
+            caller_assumptions=extras.assumptions,
+            attack_scenario=draft.attack_scenario,
+            mitigations=draft.mitigations,
+            mitigations_note=draft.mitigations_note,
+            memory=draft.memory,
+            affected_api=extras.affected_api,
+            policy_scope=extras.policy_scope,
+            cwe=draft.cwe,
+            attacker_standing=standing,
             links=links,
             likelihood=draft.likelihood,
             impact=draft.impact,
@@ -290,6 +363,7 @@ def apply_escalation(
         missing_links=open_links,
         opened=output.opened,
         tool_calls=tool_calls,
+        dropped_fields=[*check.dropped_fields, *check.dropped_hints],
         started_at=started_at,
         finished_at=store.now(),
     )

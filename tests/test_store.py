@@ -76,14 +76,14 @@ def test_unreviewable_units_stay_in_the_denominator(store):
         [
             make_unit(1, lines=10),
             make_unit(2, lines=30, scope="검토 불가"),
-            make_unit(3, lines=50, scope="제외", exclusion_reason="서드파티"),
+            make_unit(3, lines=50, scope="제외", exclusion_reason="식별된 오픈소스"),
             make_unit(4, lines=70, scope="미확보"),
         ]
     )
     store.mark_unit_reviewed("U-000001")
     counts = store.coverage_counts()
     assert counts == {"total_units": 2, "total_lines": 40, "done_units": 1, "done_lines": 10}
-    assert store.exclusion_counts() == {"미확보": 1, "서드파티": 1}
+    assert store.exclusion_counts() == {"미확보": 1, "식별된 오픈소스": 1}
 
 
 def test_unit_scope_change_is_validated(store):

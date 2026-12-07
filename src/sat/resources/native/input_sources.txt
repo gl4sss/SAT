@@ -1,0 +1,77 @@
+# 외부의 값을 읽는 가져온 함수 (SRF-01, SRF-02, SCP-13).
+#
+# 한 줄에 `함수 이름  경로`를 적는다. 경로는 공격 표면의 선택지와 같다:
+# network, ipc, device, file-parse, cli-env.
+# 이 함수를 부르는 함수가 `직접 입력` 무리의 진입점 후보가 된다. 후보는 조사의 순서와
+# 표시에만 쓰며 검토 범위를 줄이지 않는다. 목록에 없는 함수로 값을 읽는 코드도 그대로 읽힌다.
+# FORTIFY가 바꾼 이름(`__recv_chk` 따위)은 따로 적지 않아도 같은 함수로 본다.
+
+# 네트워크 수신
+recv            network
+recvfrom        network
+recvmsg         network
+recvmmsg        network
+accept          network
+accept4         network
+SSL_read        network
+SSL_read_ex     network
+SSL_peek        network
+BIO_read        network
+gnutls_record_recv  network
+mbedtls_ssl_read    network
+curl_easy_recv  network
+getaddrinfo     network
+gethostbyname   network
+
+# 프로세스 간 통신
+msgrcv          ipc
+mq_receive      ipc
+mq_timedreceive ipc
+shmat           ipc
+AParcel_readInt32       ipc
+AParcel_readInt64       ipc
+AParcel_readString      ipc
+AParcel_readByteArray   ipc
+AParcel_readParcelFileDescriptor  ipc
+AIBinder_transact       ipc
+dbus_message_iter_get_basic  ipc
+
+# 장치 제어
+ioctl           device
+
+# 파일과 스트림의 해석
+read            file-parse
+pread           file-parse
+pread64         file-parse
+readv           file-parse
+preadv          file-parse
+fread           file-parse
+fread_unlocked  file-parse
+fgets           file-parse
+fgetc           file-parse
+getc            file-parse
+fgetws          file-parse
+getline         file-parse
+getdelim        file-parse
+fscanf          file-parse
+vfscanf         file-parse
+mmap            file-parse
+mmap64          file-parse
+readlink        file-parse
+readdir         file-parse
+AAsset_read     file-parse
+AAsset_getBuffer  file-parse
+gzread          file-parse
+
+# 명령줄, 환경, 표준 입력
+getenv          cli-env
+secure_getenv   cli-env
+getopt          cli-env
+getopt_long     cli-env
+getopt_long_only  cli-env
+scanf           cli-env
+vscanf          cli-env
+gets            cli-env
+getchar         cli-env
+__system_property_get   cli-env
+__system_property_read  cli-env

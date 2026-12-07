@@ -14,8 +14,8 @@ from dataclasses import dataclass, field
 from sat.attack_surface import ATTACK_SURFACES
 from sat.escalate import overlap
 from sat.escalate.prompt import render_chain, render_finding
-from sat.extract.appmap import APP_MAP_JSON
-from sat.extract.classify import THIRD_PARTY_JSON
+from sat.extract.binmap import BIN_MAP_JSON
+from sat.extract.classify import EXCLUSIONS_JSON
 from sat.models.records import (
     Chain,
     ChainStatus,
@@ -89,6 +89,12 @@ def mask(text: str, secrets: list[str]) -> str:
 
 
 # ---------------------------------------------------------------- 공통
+
+
+def _excluded_components(project: Project) -> list[dict]:
+    """제외 목록(SCP-03)에서 식별된 오픈소스로 뺀 구성요소."""
+    rows = _read_json(project, EXCLUSIONS_JSON) or []
+    return [row for row in rows if row.get("reason") == ExclusionReason.OPEN_SOURCE.value]
 
 
 def _read_json(project: Project, bundle_path: str):
@@ -253,13 +259,12 @@ def summary_facts(project: Project, today: str) -> Facts:
         section.append(
             f"- 대상 파일: {target['name']} | SHA-256 {target['sha256']} | {target['size']:,}바이트"
         )
-    app_map = _read_json(project, APP_MAP_JSON) or {}
-    if app_map.get("runtimes"):
-        section.append(f"- 런타임: {', '.join(app_map['runtimes'])}")
-    for manifest in app_map.get("manifests", []):
+    bin_map = _read_json(project, BIN_MAP_JSON) or {}
+    for binary in bin_map.get("binaries", []):
+        language = f", 작성 언어 {binary['language']}" if binary.get("language") else ""
         section.append(
-            f"- 패키지: {manifest['package']} (minSdk {manifest['min_sdk']}, "
-            f"targetSdk {manifest['target_sdk']})"
+            f"- 대상 바이너리: {binary['id']} {binary['name']} ({binary['format']}, "
+            f"{binary['machine']} {binary['bits']}비트{language})"
         )
     run = store.scalar("SELECT data FROM runs ORDER BY run_id DESC LIMIT 1")
     if run:
@@ -368,10 +373,10 @@ def summary_facts(project: Project, today: str) -> Facts:
         facts.sections.append(("단독 평가가 높은 부실 코드", lines))
 
     section = []
-    third_party = _read_json(project, THIRD_PARTY_JSON) or []
-    facts.number(section, "검토에서 제외한 서드파티 수", len(third_party))
+    third_party = _excluded_components(project)
+    facts.number(section, "검토에서 제외한 구성요소 수", len(third_party))
     for item in third_party:
-        section.append(f"- 서드파티: {item['name']} (단위 {item['units']:,}개)")
+        section.append(f"- 구성요소: {item['name']} (단위 {item['units']:,}개)")
     known = _registered(project, FindingKind.KNOWN_VULN)
     facts.number(section, "알려진 취약점 수", len(known))
     vuln_data = store.get_meta("vuln_data") or {}
@@ -591,14 +596,14 @@ def third_party_markdown(project: Project) -> str:
         "",
         "상태 저장소와 추출 산출물에서 기계적으로 만든 목록이다.",
         "",
-        "## 검토에서 제외한 서드파티",
+        "## 검토에서 제외한 구성요소",
         "",
-        "| 이름 | 단위 수 | 판별 근거가 된 패키지 |",
+        "| 이름 | 단위 수 | 제외한 함수의 견본 |",
         "|---|---|---|",
     ]
-    for item in _read_json(project, THIRD_PARTY_JSON) or []:
-        packages = ", ".join(f"`{p}`" for p in item.get("packages", [])[:8])
-        lines.append(f"| {_cell(item['name'])} | {item['units']:,} | {packages} |")
+    for item in _excluded_components(project):
+        samples = ", ".join(f"`{p}`" for p in item.get("samples", [])[:8])
+        lines.append(f"| {_cell(item['name'])} | {item['units']:,} | {samples} |")
     lines += [
         "",
         "## 알려진 취약점 대조 결과",

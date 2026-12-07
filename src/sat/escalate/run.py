@@ -13,20 +13,22 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from sat.attack_surface import ALL, EntrySurface, expand
+from sat.attack_surface import ALL, expand
 from sat.config import TRIAGE_STAGE, WEB_SEARCH_OFF
-from sat.escalate import overlap
-from sat.escalate.apply import STAGE, apply_escalation
-from sat.escalate.bundles import BUNDLE_SCHEME, build_bundles, load_input
+from sat.escalate import control, overlap
+from sat.escalate.apply import STAGE, apply_escalation, apply_policy
+from sat.escalate.bundles import BUNDLE_SCHEME, build_bundles, load_input, plan_stats
 from sat.escalate.candidates import link_candidates
 from sat.escalate.prompt import (
     KIND_BUNDLE,
     KIND_ESCALATE,
     KIND_FOCUS,
     KIND_MISSING,
+    KIND_POLICY,
     KIND_REEVAL,
     OTHER_CHAINS_MAX,
     build_escalate_prompt,
+    policy_documents,
     prompt_version,
 )
 from sat.escalate.triage import (
@@ -40,16 +42,18 @@ from sat.escalate.triage import (
     triage_payloads,
     validate_triage,
 )
-from sat.escalate.validate import unit_at, validate_escalation
+from sat.escalate.validate import unit_at, validate_escalation, validate_policy
+from sat.extract.policy import META_POLICY, sync_policy
 from sat.models import worker_schema
 from sat.models.records import (
-    AttackerModel,
+    AttackerStanding,
     Chain,
     ChainStatus,
     EscalationRecord,
     FindingKind,
     FindingStatus,
     Likelihood,
+    PolicyScope,
     RequestType,
 )
 from sat.orchestrator import stages
@@ -91,32 +95,38 @@ MAX_PASSES = 8
 # 사용자가 지정한 체인의 작업은 탐색의 라운드와 섞이지 않게 따로 둔다 (ESC-23).
 ROUND_FOCUS = 90
 
-# 진입 경로를 적기 전에 만든 체인은 공격자 전제로 어림한다. 전제 하나에 경로 여럿이 걸리므로
-# 이 어림은 거칠다. 새로 만드는 체인은 `entry_surfaces`로 가린다.
-_FOCUS_MODELS = {
-    EntrySurface.DEEP_LINK: AttackerModel.USER_OPENS,
-    EntrySurface.WEB_CONTENT: AttackerModel.REMOTE,
-    EntrySurface.FILE_IMPORT: AttackerModel.USER_OPENS,
-    EntrySurface.PUSH: AttackerModel.REMOTE,
-    EntrySurface.SERVER_RESPONSE: AttackerModel.REMOTE,
-    EntrySurface.NETWORK: AttackerModel.MITM,
-}
+# 범위 판정만 다시 하는 작업도 탐색의 라운드와 섞이지 않게 따로 둔다 (SRF-15).
+ROUND_POLICY = 80
+POLICY_BATCH = 10
+META_POLICY_SEEN = "escalate_policy_seen"
+META_BUNDLE_PLAN = "escalate_bundle_plan"
+BUNDLE_PLAN_KEY = "bundle-plan"
+# 앞선 묶음 계획을 두고 한 `중단` 응답. 계획이 달라지면 새 계획을 두고 다시 묻는다.
+OLD_PLAN_SUFFIX = ":앞선 계획"
+# 명세나 문맥이 바뀌어 상태나 공격자 구분이 달라진 체인. 영향 확대를 계획할 때까지 적어 둔다.
+META_REJUDGED = "escalate_rejudged_chains"
+
+_POLICY_ORDER = {PolicyScope.IN: 0, PolicyScope.UNKNOWN: 1, PolicyScope.OUT: 2}
 
 
 def on_selected_surface(selected: tuple[str, ...], chain: Chain) -> bool:
-    """체인이 선택한 공격 표면으로 들어오는지."""
-    wanted = expand(selected)
-    if chain.entry_surfaces is None:
-        return bool({_FOCUS_MODELS[surface] for surface in wanted} & set(chain.attacker_model))
-    return bool(wanted & set(chain.entry_surfaces))
+    """체인이 선택한 공격 표면으로 들어오는지 (SRF-10, SRF-11)."""
+    return bool(expand(selected) & set(chain.entry_surfaces or ()))
 
 
 def _focus_rank(project: Project, chain: Chain) -> tuple:
-    """이미 만든 체인을 다시 추적할 때, 라운드 상한 안에서 선택한 진입 경로의 것을 먼저 본다."""
+    """라운드의 상한 안에서 체인을 고르는 순서 (ESC-09).
+
+    맨 앞의 열쇠는 공격자 구분이다. `그 밖의 공격자`인 체인은 `보고할 만한 공격자`인 체인을 모두
+    고른 뒤에 고른다. 그다음은 선택한 진입 경로(SRF-10), 등급의 순이고, 범위 문서가 있으면 같은
+    등급 안에서 `범위 안`, `불명`, `범위 밖`의 순이다. 순서만 정하며 대상에서 빼지 않는다.
+    """
+    standing = 1 if chain.attacker_standing is AttackerStanding.OTHER else 0
     selected = project.config.scope.attack_surfaces
-    if ALL in selected:
-        return overlap.rank(chain)
-    return (0 if on_selected_surface(selected, chain) else 1, *overlap.rank(chain))
+    surface = 0 if ALL in selected or on_selected_surface(selected, chain) else 1
+    likelihood, impact = overlap.grades(chain)
+    policy = _POLICY_ORDER[chain.policy_scope.scope] if chain.policy_scope is not None else 1
+    return (standing, surface, -likelihood, -impact, policy, -len(chain.links), chain.id)
 
 
 REASON_NOTHING_NEW = "새 프리미티브나 새 체인이 더 나오지 않았다"
@@ -152,6 +162,14 @@ class EscalateSummary:
     stage: str = "S3"
     # ESC-23: 지정한 체인마다의 결과. 체인 ID, 앞뒤의 상태와 등급, 끝났는지, 실패한 사유.
     focus: list[dict] = field(default_factory=list)
+    # ESC-28: 묶음 계획. 묶음의 수, 발견 하나가 실린 평균 횟수, 예상 작업 수.
+    bundle_plan: dict | None = None
+    # CTX-05: 통제 인자 명세에서 거부한 항목의 사유.
+    control_problems: list[str] = field(default_factory=list)
+
+
+def policy_schema() -> dict:
+    return worker_schema("worker_policy_output")
 
 
 def escalate_schema() -> dict:
@@ -264,12 +282,18 @@ def plan_base(project: Project) -> list[str]:
             data.order.pop(finding_id, None)
     bundles = build_bundles(project, data)
     limit = project.config.escalate.candidates_max
+    # 묶음의 모양을 정하는 설정. 사용자가 고치면 아직 하지 않은 묶음 작업을 다시 계획한다 (ESC-28).
+    settings = [project.config.escalate.reach_depth, project.config.escalate.bundle_max_findings]
 
     bundle_units = [wu for wu in queue.list(STAGE) if wu.payload["kind"] == KIND_BUNDLE]
     # 묶는 방식이 바뀌었으면, 앞선 방식으로 계획해 두고 아직 하지 않은 작업은 닫는다.
     for wu in bundle_units:
-        if wu.state == PENDING and wu.payload.get("scheme", 1) != BUNDLE_SCHEME:
+        if wu.state != PENDING:
+            continue
+        if wu.payload.get("scheme", 1) != BUNDLE_SCHEME:
             queue.retire(wu.id, "묶는 방식이 바뀌어 다시 계획함")
+        elif wu.payload.get("settings", settings) != settings:
+            queue.retire(wu.id, "묶음을 만드는 설정이 바뀌어 다시 계획함")
     bundle_units = [wu for wu in queue.list(STAGE) if wu.payload["kind"] == KIND_BUNDLE]
     # 이미 어느 묶음 작업에 실린 발견. 닫은 작업의 것은 세지 않는다.
     covered: set[str] = set()
@@ -345,9 +369,11 @@ def plan_base(project: Project) -> list[str]:
             {
                 "kind": KIND_BUNDLE,
                 "scheme": BUNDLE_SCHEME,
+                "settings": settings,
                 "bundle": bundle.key,
                 "label": bundle.label,
-                "component": bundle.component,
+                "root": bundle.root,
+                "group": bundle.group,
                 "finding_ids": list(bundle.finding_ids),
                 "bridge_ids": list(bundle.bridge_ids),
                 "assess_ids": assess,
@@ -357,7 +383,106 @@ def plan_base(project: Project) -> list[str]:
                 ),
             }
         )
-    return _plan(project, payloads, 1)
+    created = _plan(project, payloads, 1)
+    # ESC-28: 워커를 돌리기 전에 묶음 계획을 남긴다.
+    stats = plan_stats(bundles) | {
+        "scheme": BUNDLE_SCHEME,
+        "planned_work_units": len(created),
+        "pending_work_units": sum(
+            1 for wu in queue.list(STAGE, PENDING) if wu.payload["kind"] == KIND_BUNDLE
+        ),
+        "threshold": project.config.escalate.bundle_repeat_threshold,
+        "settings": settings,
+    }
+    previous = store.get_meta(META_BUNDLE_PLAN)
+    if created or previous is None or previous.get("settings", settings) != settings:
+        with store.transaction():
+            store.set_meta(META_BUNDLE_PLAN, stats)
+            store.log_event("bundles_planned", stats)
+            if previous is not None and previous["average_repeat"] != stats["average_repeat"]:
+                # 계획이 달라졌다. 앞선 계획을 두고 한 `중단`은 이 계획에 대한 응답이 아니다.
+                store.execute(
+                    "UPDATE requests SET dedupe_key = dedupe_key || ? WHERE dedupe_key = ? "
+                    "AND state = 'responded' AND json_extract(data, '$.response') = ?",
+                    [OLD_PLAN_SUFFIX, BUNDLE_PLAN_KEY, OPTION_STOP],
+                )
+    return created
+
+
+def bundle_plan_blocked(project: Project) -> dict | None:
+    """ESC-28: 발견 하나가 실린 평균 횟수가 기준을 넘으면 묻는다. 막혔으면 계획을 돌려준다."""
+    stats = project.store.get_meta(META_BUNDLE_PLAN)
+    if not stats or stats["average_repeat"] <= project.config.escalate.bundle_repeat_threshold:
+        return None
+    answer = _decision(project, BUNDLE_PLAN_KEY)
+    if answer == OPTION_PROCEED:
+        return None
+    if answer is None:
+        project.requests.create(
+            type=RequestType.DECISION,
+            reason=(
+                f"취약점 키우기의 묶음을 계획했다. 묶음 {stats['bundles']:,}개, 발견 "
+                f"{stats['findings']:,}건, 발견 하나가 실린 평균 횟수 {stats['average_repeat']}회, "
+                f"대기 중인 묶음 작업 {stats['pending_work_units']:,}개이다. 평균 횟수가 기준"
+                f"({stats['threshold']})을 넘는다. 같은 발견을 여러 번 살피게 되어 사용량이 "
+                "늘어난다."
+            ),
+            todo=(
+                f"그대로 시작하려면 `{OPTION_PROCEED}`을 고르고 다시 실행한다. 줄이려면 "
+                "`escalate.reach_depth`나 `escalate.bundle_max_findings`를 고친 뒤 다시 실행한다."
+            ),
+            options=[OPTION_PROCEED, OPTION_STOP],
+            dedupe_key=BUNDLE_PLAN_KEY,
+        )
+    return stats
+
+
+def plan_policy(project: Project) -> list[str]:
+    """SRF-15: 범위 문서가 바뀌었으면 체인의 범위 판정만 다시 하는 작업을 만든다.
+
+    분모와 검토 기록, 체인의 상태와 등급은 그대로 둔다. 문서가 모두 없어졌으면 워커를 쓰지 않고
+    범위 판정을 지운다.
+    """
+    store = project.store
+    digest = policy_digest(project)
+    seen = store.get_meta(META_POLICY_SEEN)
+    if seen == digest:
+        return []
+    chains = store.list_chains()
+    created: list[str] = []
+    with store.transaction():
+        if seen is not None and chains:
+            if not policy_documents(project):
+                for chain in chains:
+                    if chain.policy_scope is not None:
+                        store.save_chain(
+                            chain.model_copy(
+                                update={"policy_scope": None, "updated_at": store.now()}
+                            )
+                        )
+            else:
+                for wu in store_pending_policy(project):
+                    project.queue.retire(wu.id, "범위 문서가 다시 바뀌어 새로 계획함")
+                ids = [chain.id for chain in chains]
+                payloads = [
+                    {
+                        "kind": KIND_POLICY,
+                        "label": f"범위 판정 다시 하기 {index // POLICY_BATCH + 1}",
+                        "chain_ids": ids[index : index + POLICY_BATCH],
+                        "finding_ids": [],
+                        "assess_ids": [],
+                        "candidates": [],
+                    }
+                    for index in range(0, len(ids), POLICY_BATCH)
+                ]
+                created = _plan(project, payloads, ROUND_POLICY)
+            store.log_event("policy_changed", {"chains": len(chains), "work_units": len(created)})
+        store.set_meta(META_POLICY_SEEN, digest)
+    return created
+
+
+def store_pending_policy(project: Project) -> list[WorkUnit]:
+    return [wu for wu in project.queue.list(STAGE, PENDING) if wu.payload["kind"] == KIND_POLICY]
 
 
 def plan_reeval(project: Project) -> list[str]:
@@ -509,6 +634,15 @@ def _missing_payloads(project: Project, records: list[EscalationRecord], all_uni
 
 
 def _escalate_payloads(project: Project, records: list[EscalationRecord], all_units) -> list:
+    """방금 끝난 라운드의 기록이 내거나 바꾼 체인 가운데 영향을 따로 키워 볼 것."""
+    targets: set[str] = set()
+    for record in records:
+        targets.update(record.chain_ids)
+        targets.update(record.replaced_chain_ids)
+    return _escalate_targets(project, targets, all_units)
+
+
+def _escalate_targets(project: Project, targets: set[str], all_units) -> list:
     """ESC-08: 영향을 따로 키워 볼 체인. 돌려주는 것은 (작업 내용 또는 None, 체인 ID)의 목록이다.
 
     체인을 만든 작업이 이미 체인마다 확대를 시도해 적어 두었다. 여기서 만드는 작업은 다른
@@ -518,10 +652,6 @@ def _escalate_payloads(project: Project, records: list[EscalationRecord], all_un
     """
     store = project.store
     limit = project.config.escalate.escalate_max_per_round
-    targets: set[str] = set()
-    for record in records:
-        targets.update(record.chain_ids)
-        targets.update(record.replaced_chain_ids)
     tried = {
         (wu.payload["chain_id"], wu.payload["chain_version"])
         for wu in all_units
@@ -588,6 +718,44 @@ def _escalate_payloads(project: Project, records: list[EscalationRecord], all_un
     return result
 
 
+def remember_rejudged(project: Project, spec) -> None:
+    """명세나 문맥으로 상태나 공격자 구분이 달라진 체인을 적어 둔다 (SRF-18)."""
+    changed = set(spec.changed_chains or [])
+    if changed:
+        store = project.store
+        store.set_meta(META_REJUDGED, sorted(changed | set(store.get_meta(META_REJUDGED, []))))
+
+
+def plan_rejudged(project: Project, round: int) -> list[str]:
+    """ESC-08, SRF-18: 뒤늦게 `성립`이 된 체인의 영향 확대를 계획한다.
+
+    체인을 만든 작업은 그때 성립한 체인에만 확대를 시도했다. 통제 인자 명세나 문맥으로 가정이 풀려
+    나중에 성립한 체인은 확대를 받은 적이 없다. 성립하지 않은 체인과, 같은 판으로 이미 확대한
+    체인은 `_escalate_targets`가 뺀다.
+    """
+    store = project.store
+    waiting = set(store.get_meta(META_REJUDGED, []))
+    if not waiting:
+        return []
+    found = _escalate_targets(project, waiting, project.queue.list(STAGE))
+    created = _plan(project, [payload for payload, _ in found if payload is not None], round)
+    dropped = [chain_id for payload, chain_id in found if payload is None]
+    if dropped:
+        store.log_event(
+            "escalate_skipped",
+            {"kind": KIND_ESCALATE, "reason": REASON_ROUND_CAP, "chains": dropped, "round": round},
+        )
+    store.set_meta(META_REJUDGED, [])
+    return created
+
+
+def policy_digest(project: Project) -> str:
+    documents = project.store.get_meta(META_POLICY, [])
+    return hashlib.sha256(
+        json.dumps(documents, ensure_ascii=False, sort_keys=True).encode()
+    ).hexdigest()[:16]
+
+
 def plan_next_round(project: Project, current: list[str], round: int) -> list[str]:
     """ESC-07, ESC-08, ORC-03: 방금 끝난 라운드의 기록에서 다음 라운드의 작업을 만든다.
 
@@ -637,11 +805,17 @@ def _process(
             return build_triage_prompt(project, wu.payload, feedback=wu.last_error)
         return build_escalate_prompt(project, wu.payload, web_search=mode)
 
+    def schema_for(wu: WorkUnit) -> dict:
+        return policy_schema() if wu.payload["kind"] == KIND_POLICY else schema
+
     def call(wu: WorkUnit, prompt: str):
         if wu.payload["kind"] == KIND_TRIAGE:
             # ESC-22: 선별 평가는 원문을 열지 않는다. 빈 작업 폴더에서 웹 검색 없이 실행한다.
             chosen = triage_worker or worker
             return chosen.call(prompt, triage_schema(), web_search=WEB_SEARCH_OFF, cwd=None)
+        if wu.payload["kind"] == KIND_POLICY:
+            # 범위 문서만 읽으면 되므로 웹 검색을 끈다.
+            return worker.call(prompt, schema_for(wu), web_search=WEB_SEARCH_OFF, cwd=evidence)
         # ESC-19, WRK-06: 증적 묶음의 루트에서 읽기 전용으로 실행한다.
         return worker.call(prompt, schema, web_search=mode, cwd=evidence)
 
@@ -656,13 +830,26 @@ def _process(
                 store.log_event("escalate_rejected", {"work_unit": wu.id, "error": check.error})
                 save_rejected(project, wu, result.output, check.error)
             return Validation(check.ok, check.error)
-        check = validate_escalation(project, wu.payload, result.output, source)
+        if wu.payload["kind"] == KIND_POLICY:
+            check = validate_policy(project, wu.payload, result.output)
+        else:
+            check = validate_escalation(project, wu.payload, result.output, source)
         checks[wu.id] = check
         if not check.ok:
             # 다시 시도해 성공하면 작업 단위의 오류가 지워지므로, 불합격 사유를 따로 남긴다.
             store.log_event("escalate_rejected", {"work_unit": wu.id, "error": check.error})
             save_rejected(project, wu, result.output, check.error)
-        elif check.dropped_hints:
+        elif check.dropped_fields:
+            # WRK-13: 보조 필드를 버린 것은 결과를 받아들이되 이력에 남긴다.
+            store.log_event(
+                "escalate_field_dropped",
+                {
+                    "work_unit": wu.id,
+                    "count": len(check.dropped_fields),
+                    "examples": check.dropped_fields[:5],
+                },
+            )
+        if check.ok and check.dropped_hints:
             store.log_event(
                 "escalate_hint_dropped",
                 {
@@ -682,6 +869,10 @@ def _process(
                 run_id=run_id,
                 session_id=result.session_id or "unknown",
             )
+            started.pop(wu.id, None)
+            return
+        if wu.payload["kind"] == KIND_POLICY:
+            apply_policy(project, wu, checks.pop(wu.id))
             started.pop(wu.id, None)
             return
         apply_escalation(
@@ -728,6 +919,19 @@ def _handle_failures(project: Project, summary: EscalateSummary) -> list[str]:
                 created += _plan(project, parts, wu.round)
                 summary.split += 1
             queue.retire(wu.id, f"선별 평가 실패. 마지막 오류: {wu.last_error}")
+            continue
+        if kind == KIND_POLICY:
+            # 범위 판정을 다시 하지 못한 체인은 앞선 판정을 그대로 둔다. 단계를 막지 않는다.
+            queue.retire(wu.id, f"범위 판정을 다시 하지 못함. 마지막 오류: {wu.last_error}")
+            project.store.log_event(
+                "escalate_skipped",
+                {
+                    "work_unit": wu.id,
+                    "kind": kind,
+                    "chains": wu.payload["chain_ids"],
+                    "error": wu.last_error,
+                },
+            )
             continue
         if kind == KIND_BUNDLE and len(assess) > 1:
             # 단독 평가할 것을 반으로 나눈 작업 둘로 바꾼다. 연결 후보는 앞쪽에만 둔다.
@@ -954,9 +1158,37 @@ def run_escalate(
         summary.message = "앞 단계가 끝나지 않았다: " + "; ".join(gate.reasons)
         return summary
     if snapshot.stage is not stages.Stage.S3:
-        summary.status = "해당 없음"
-        summary.message = f"현재 단계는 {snapshot.stage}이다"
-        return summary
+        # 보고서 단계나 완료 단계에서도 통제 인자 명세, 문맥, 범위 문서의 변화는 반영한다
+        # (CTX-05, CTX-08, SRF-15, SRF-18). 그 때문에 다시 평가하거나 확대하거나 범위를 다시
+        # 판정할 체인이 생기면 이 단계로 되돌아온다. 없으면 한 일이 없다.
+        spec = control.sync(project)
+        remember_rejudged(project, spec)
+        summary.control_problems = list(spec.problems or [])
+        sync_policy(project)
+        established = {chain.id for chain in store.list_chains(ChainStatus.ESTABLISHED)}
+        seen = store.get_meta(META_POLICY_SEEN)
+        reopen = (
+            bool(store.list_chains(ChainStatus.NEEDS_REEVALUATION))
+            or bool(established & set(store.get_meta(META_REJUDGED, [])))
+            or (seen is not None and seen != policy_digest(project) and bool(store.list_chains()))
+        )
+        if not reopen:
+            if spec.changed_chains:
+                _back_to_report(project)  # 상태나 공격자 구분이 바뀐 체인의 보고서를 다시 쓴다
+                store.set_meta(stages.META_REPORTS_DONE, False)
+            store.set_meta(META_REJUDGED, [])
+            summary.status = "해당 없음"
+            summary.message = f"현재 단계는 {snapshot.stage}이다"
+            if spec.changed_chains:
+                summary.message += (
+                    f". 명세의 변화로 체인 {len(spec.changed_chains)}개의 상태나 공격자 구분을 "
+                    "다시 정했다"
+                )
+            summary.stage = stages.read_snapshot(store).stage
+            return summary
+        _back_to_escalation(project)
+        snapshot = stages.read_snapshot(store)
+        summary.stage = snapshot.stage
 
     project.queue.recover()  # OPS-09
     # 선별 평가는 같은 단계 안에서 추론 강도만 따로 쓴다 (WRK-09).
@@ -970,11 +1202,19 @@ def run_escalate(
         summary.message = error
         return summary
 
+    # CTX-05, CTX-08, SRF-18: 통제 인자 명세, 호출자 문맥, 보고할 만한 공격자의 목록이 바뀐 것을
+    # 체인의 가정, 상태, 공격자 구분에 먼저 반영한다. SRF-15: 범위 문서도 다시 맞춘다.
+    spec = control.sync(project)
+    remember_rejudged(project, spec)
+    summary.control_problems = list(spec.problems or [])
+    sync_policy(project)
+
     state = load_state(project)
     if state["finished"] and not snapshot.exploration_finished:
         # 분모가 늘어 앞 단계로 되돌아갔다가 다시 온 것이다 (OPS-03). 탐색을 처음부터 한다.
         state = _fresh_state()
     planned = _restore_failed(project)
+    planned += plan_policy(project)
     if not snapshot.exploration_finished:
         if triage_enabled(project):
             # ESC-22: 묶음은 선별의 결과를 보고 만든다. 선별이 끝나지 않았으면 여기서 멈춘다.
@@ -996,10 +1236,24 @@ def run_escalate(
             return summary
         planned += plan_base(project)
     planned += plan_reeval(project)
+    planned += plan_rejudged(project, max(state["round"], 1))
     state["current"] += planned
     summary.planned = len(planned)
     store.set_meta(META_STATE, state)
     max_rounds = project.config.escalate.max_rounds
+    summary.bundle_plan = store.get_meta(META_BUNDLE_PLAN)
+    if not snapshot.exploration_finished and bundle_plan_blocked(project) is not None:
+        # ESC-28: 응답 전에는 워커를 돌리지 않는다.
+        refresh_gate_meta(project)
+        answered = _decision(project, BUNDLE_PLAN_KEY) is not None
+        summary.status = "중단됨" if answered else "사용자 확인 대기"
+        summary.message = (
+            "사용자가 이 묶음 계획으로 시작하지 않기로 했다"
+            if answered
+            else "묶음 계획에 대한 응답을 기다리고 있다. 발견 하나가 실린 평균 횟수가 기준을 넘는다"
+        )
+        summary.round = state["round"]
+        return summary
 
     while True:
         drained = _drain(project, worker, run_id, should_stop, summary, state, triage_worker)
@@ -1079,9 +1333,11 @@ def run_escalate(
 def _grades(chain: Chain) -> str:
     """상태와 등급, 고리의 수. 등급이 같아도 고리나 빠진 고리가 바뀐 것이 보이게 한다."""
     verified = sum(1 for link in chain.links if link.verified)
+    open_assumptions = sum(1 for a in chain.caller_assumptions if not a.resolved)
     return (
         f"{chain.status} | 발생 가능성 {chain.likelihood.grade} | 영향 {chain.impact.grade} | "
-        f"고리 {len(chain.links)}개(확인 {verified}개), 빠진 고리 {len(chain.missing_links)}개"
+        f"고리 {len(chain.links)}개(확인 {verified}개), 빠진 고리 {len(chain.missing_links)}개, "
+        f"풀리지 않은 호출자 가정 {open_assumptions}개"
     )
 
 
@@ -1096,7 +1352,11 @@ def check_focus(project: Project, chain_ids: list[str]) -> list[Chain]:
         chain = store.get_chain(chain_id)
         if chain is None:
             problems.append(f"{chain_id}: 없는 체인이다")
-        elif chain.likelihood.grade is Likelihood.CONFIRMED:
+        elif (
+            chain.likelihood.grade is Likelihood.CONFIRMED
+            and chain.status is not ChainStatus.CONDITIONAL
+        ):
+            # 조건부 체인은 확정이어도 호출자 가정을 풀어 볼 일이 남아 있다 (ESC-23).
             problems.append(f"{chain_id}: 발생 가능성이 이미 `확정(정적)`이다")
         elif chain.status is ChainStatus.NEEDS_REEVALUATION:
             problems.append(
@@ -1200,6 +1460,9 @@ def run_focus(
         summary.message = error
         return summary
 
+    spec = control.sync(project)
+    remember_rejudged(project, spec)
+    summary.control_problems = list(spec.problems or [])
     units = plan_focus(project, chain_ids)
     summary.planned = len(units)
     for _ in range(MAX_PASSES):
@@ -1244,8 +1507,10 @@ def run_focus(
     if left:
         summary.status = "한도 도달" if over_budget(project) else "일시 정지"
         summary.message = f"끝나지 않은 체인이 {left}건 있다. 같은 명령을 다시 실행하면 이어서 한다"
-    if changed:
-        # 체인이 바뀌었으면 보고서를 다시 쓴다. 끝난 프로젝트는 보고서 단계로 되돌린다.
+    if changed or spec.changed_chains or spec.reevaluate:
+        # 체인이 바뀌었으면 보고서를 다시 쓴다. 끝난 프로젝트는 보고서 단계로 되돌린다. 지정하지
+        # 않은 체인이 명세나 문맥 때문에 바뀐 것도 같다. 그 체인의 재평가와 확대는
+        # `sat escalate`가 이 단계로 되돌아와 한다.
         _back_to_report(project)
     summary.stage = stages.read_snapshot(store).stage
     return summary
@@ -1255,6 +1520,8 @@ def _signature_of(chain: Chain) -> tuple:
     links = tuple((link.finding_id, link.verified) for link in chain.links)
     return (
         chain.status,
+        chain.attacker_standing,
+        sum(1 for a in chain.caller_assumptions if not a.resolved),
         chain.likelihood.grade,
         chain.impact.grade,
         links,

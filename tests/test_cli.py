@@ -90,7 +90,7 @@ def test_moved_project_gives_the_same_status(tmp_path):
     old_root, new_root = tmp_path / "old", tmp_path / "new"
     run("new", "demo", "--root", str(old_root))
     with open_project(old_root, "demo") as project:
-        excluded = make_unit(2, scope="제외", exclusion_reason="서드파티")
+        excluded = make_unit(2, scope="제외", exclusion_reason="식별된 오픈소스")
         project.store.add_units([make_unit(1), excluded])
     before = run("status", "demo", "--root", str(old_root)).output
 
@@ -99,7 +99,7 @@ def test_moved_project_gives_the_same_status(tmp_path):
 
     after = run("status", "demo", "--root", str(new_root)).output
     assert after == before
-    assert "서드파티: 1" in after
+    assert "식별된 오픈소스: 1" in after
 
 
 def test_no_absolute_path_is_stored_in_the_project(tmp_path):
@@ -152,3 +152,16 @@ def test_escalate_takes_chain_ids_but_not_together_with_triage_only(tmp_path):
     )
     assert result.exit_code != 0 and "함께 쓸 수 없다" in result.output
     assert "--chain" in run("escalate", "--help").output
+
+
+def test_list_goes_on_when_one_project_cannot_be_read(tmp_path):
+    """읽지 못하는 프로젝트 하나 때문에 목록 전체가 막히지 않는다. 사유를 함께 보인다."""
+    run("new", "alpha", "--root", str(tmp_path))
+    run("new", "old", "--root", str(tmp_path))
+    (tmp_path / "old" / "sat.toml").write_text('[tools]\njadx_max_heap = "4g"\n', encoding="utf-8")
+
+    result = run("list", "--root", str(tmp_path))
+    assert result.exit_code == 0
+    alpha, old = result.output.strip().splitlines()
+    assert alpha.startswith("alpha\t") and "S1 코드 추출" in alpha
+    assert old.startswith("old\t(읽지 못함: sat.toml의 값이 잘못되었다")

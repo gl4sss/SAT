@@ -47,6 +47,7 @@ class Snapshot:
     total_lines: int = 0
     done_lines: int = 0
     recheck_done: bool = False
+    crosscheck_done: bool = False
     # G3
     pending_solo_assessments: int = 0
     pending_chain_candidates: int = 0
@@ -125,6 +126,8 @@ def gate_g2(snapshot: Snapshot) -> GateResult:
     reasons += _blocking(snapshot)
     if not snapshot.recheck_done:
         reasons.append("표본 재검토가 끝나지 않았다")
+    if not snapshot.crosscheck_done:
+        reasons.append("교차 확인이 끝나지 않았다")
     return _gate("G2", reasons)
 
 
@@ -177,6 +180,7 @@ def stage_after_denominator_growth(stage: Stage) -> Stage:
 META_STAGE = "stage"
 META_REVIEW_CONFIRMED = "review_start_confirmed"
 META_RECHECK_DONE = "recheck_done"
+META_CROSSCHECK_DONE = "crosscheck_done"
 META_PENDING_SOLO = "pending_solo_assessments"
 META_PENDING_CANDIDATES = "pending_chain_candidates"
 META_EXPLORATION_FINISHED = "exploration_finished"
@@ -198,6 +202,7 @@ def read_snapshot(store: Store) -> Snapshot:
         total_lines=counts["total_lines"],
         done_lines=counts["done_lines"],
         recheck_done=store.get_meta(META_RECHECK_DONE, False),
+        crosscheck_done=store.get_meta(META_CROSSCHECK_DONE, False),
         pending_solo_assessments=store.get_meta(META_PENDING_SOLO, 0),
         pending_chain_candidates=store.get_meta(META_PENDING_CANDIDATES, 0),
         exploration_finished=store.get_meta(META_EXPLORATION_FINISHED, False),
@@ -221,8 +226,9 @@ def on_denominator_grew(store: Store, added_units: int) -> Stage:
     with store.transaction():
         stage = Stage(store.get_meta(META_STAGE, Stage.S1))
         target = stage_after_denominator_growth(stage)
-        # 새 단위가 표본 재검토 대상에 들어가야 하므로 재검토도 다시 한다.
+        # 새 단위가 표본 재검토와 교차 확인의 대상에 들어가야 하므로 둘 다 다시 한다.
         store.set_meta(META_RECHECK_DONE, False)
+        store.set_meta(META_CROSSCHECK_DONE, False)
         if target is not stage:
             store.set_meta(META_STAGE, target)
             store.set_meta(META_EXPLORATION_FINISHED, False)

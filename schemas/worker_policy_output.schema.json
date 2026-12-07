@@ -1,0 +1,109 @@
+{
+  "$defs": {
+    "PolicyChainVerdict": {
+      "additionalProperties": false,
+      "description": "SRF-15: 체인 하나의 범위 판정.",
+      "properties": {
+        "chain_id": {
+          "pattern": "^C-\\d{6}$",
+          "title": "Chain Id",
+          "type": "string"
+        },
+        "policy_scope": {
+          "$ref": "#/$defs/PolicyVerdict"
+        }
+      },
+      "required": [
+        "chain_id",
+        "policy_scope"
+      ],
+      "title": "PolicyChainVerdict",
+      "type": "object"
+    },
+    "PolicyRef": {
+      "additionalProperties": false,
+      "description": "범위 문서 안의 한 구간.",
+      "properties": {
+        "line_end": {
+          "minimum": 1,
+          "title": "Line End",
+          "type": "integer"
+        },
+        "line_start": {
+          "minimum": 1,
+          "title": "Line Start",
+          "type": "integer"
+        },
+        "path": {
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line_start",
+        "line_end"
+      ],
+      "title": "PolicyRef",
+      "type": "object"
+    },
+    "PolicyScope": {
+      "description": "SRF-14: 제보 범위 문서에 견준 판정.",
+      "enum": [
+        "범위 안",
+        "범위 밖",
+        "불명"
+      ],
+      "title": "PolicyScope",
+      "type": "string"
+    },
+    "PolicyVerdict": {
+      "additionalProperties": false,
+      "description": "SRF-14: 체인의 범위 판정.",
+      "properties": {
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PolicyRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "$ref": "#/$defs/PolicyScope"
+        }
+      },
+      "required": [
+        "scope",
+        "ref",
+        "reason"
+      ],
+      "title": "PolicyVerdict",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "범위 문서가 바뀌었을 때 체인의 범위 판정만 다시 하는 작업의 출력.",
+  "properties": {
+    "verdicts": {
+      "items": {
+        "$ref": "#/$defs/PolicyChainVerdict"
+      },
+      "title": "Verdicts",
+      "type": "array"
+    }
+  },
+  "required": [
+    "verdicts"
+  ],
+  "title": "PolicyOutput",
+  "type": "object"
+}

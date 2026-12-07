@@ -1,7 +1,8 @@
-"""3단계의 작업이 불어나지 않게 하는 규칙 (ESC-07 ~ ESC-09, RPT-02).
+"""3단계의 작업이 불어나지 않게 하는 규칙 (ESC-07 ~ ESC-09, ESC-18, ESC-22, RPT-02).
 
-실제 앱으로 돌려 보니 확대한 체인을 다시 확대하고, 겹치는 체인마다 같은 곳을 다시 찾아
-작업과 체인이 라운드마다 불어났다. 여기서는 그것을 막는 규칙을 확인한다.
+AAA를 실제 대상에 돌려 보니 확대한 체인을 다시 확대하고, 겹치는 체인마다 같은 곳을 다시 찾고,
+진입점마다 공용 코드의 발견을 거듭 실어 작업과 체인이 불어났다. 여기서는 그것을 막는 규칙을
+확인한다.
 """
 
 from __future__ import annotations
@@ -12,18 +13,58 @@ import pytest
 
 import test_escalate as esc
 import test_report as rep
+from helpers import finding_fields, make_location, make_native, make_unit
 from sat.config import CONFIG_FILENAME
 from sat.escalate import overlap
-from sat.escalate.prompt import CRITERIA, KIND_BUNDLE, KIND_ESCALATE, KIND_MISSING, TASKS
-from sat.escalate.run import REASON_ROUND_CAP, run_escalate
-from sat.models.records import Chain, ChainStatus
+from sat.escalate.bundles import (
+    BUNDLE_SCHEME,
+    Bundle,
+    build_bundles,
+    pack_small,
+    plan_stats,
+    reachable,
+)
+from sat.escalate.overlap import IMPACT_ORDER
+from sat.escalate.prompt import (
+    ATTACKER_TABLE,
+    CRITERIA,
+    KIND_BUNDLE,
+    KIND_ESCALATE,
+    KIND_MISSING,
+    TASKS,
+    build_escalate_prompt,
+)
+from sat.escalate.run import (
+    REASON_ROUND_CAP,
+    bundle_plan_blocked,
+    plan_base,
+    run_escalate,
+    triage_report,
+)
+from sat.escalate.triage import META_TRIAGE, keeps, triage_enabled, validate_triage
+from sat.extract.entrypoints import GROUP_CALLER, GROUP_DIRECT, KIND_EXPORT
+from sat.models.records import (
+    Assessment,
+    AttackerModel,
+    AttackerStanding,
+    ChainStatus,
+    EntryCandidate,
+    Finding,
+    FindingKind,
+    Impact,
+    Origin,
+    Tier,
+)
+from sat.orchestrator import stages
+from sat.orchestrator.queue import WorkUnit
 from sat.project import create_project, open_project
 from sat.report.facts import CHAINS_MD, report_chains, summary_facts, vuln_facts
 from sat.report.run import run_report
 from sat.review.run import META_USAGE
 from sat.worker.codex import Usage, WorkerResult
 
-ATTEMPT = {"direction": "원격에서", "result": "실패", "failure_reason": "링크를 열어야 한다"}
+ATTEMPT = {"direction": "원격에서", "result": "실패", "failure_reason": "주소를 알아낼 수 없다"}
+REPRO = {"repro_draft": rep.REPRO}
 
 
 @pytest.fixture
@@ -36,38 +77,22 @@ def project(tmp_path):
 @pytest.fixture
 def serial(tmp_path):
     """작업을 하나씩 차례로 처리하는 프로젝트. 체인이 등록되는 순서가 정해진다."""
-    root = tmp_path / "serial"
-    with create_project(root, "demo") as p:
-        (p.directory / CONFIG_FILENAME).write_text("[worker]\nconcurrency = 1\n", encoding="utf-8")
-    with open_project(root, "demo") as p:
-        p.ids = esc.setup_project(p)
+    with esc.configured(tmp_path, "[worker]\nconcurrency = 1\n") as p:
         yield p
 
 
-def chain(chain_id: str, links: list[str], likelihood="유력", impact="높음") -> Chain:
-    fields = esc.chain_draft(links, likelihood=likelihood, impact=impact)
-    fields.pop("replaces")
-    return Chain(id=chain_id, status=ChainStatus.ESTABLISHED, **fields)
-
-
-def missing_link(index: int | None, name: str = "Sync") -> dict:
-    return {
-        "chain_index": index,
-        "precondition": "p",
-        "capability": "c",
-        "searched": "s",
-        "next_locations": [{"bundle_path": esc.path_of(name), "line_start": 3, "line_end": 5}],
-    }
+def targets(worker, kind: str) -> list[str]:
+    return [call["chain_id"] for call in worker.calls if call["kind"] == kind]
 
 
 # ---------------------------------------------------------------- 겹침 판정
 
 
 def test_a_chain_inside_another_is_covered():
-    whole = chain("C-000001", ["F-000001", "F-000002", "F-000003"])
-    part = chain("C-000002", ["F-000002", "F-000001"])
-    stronger = chain("C-000003", ["F-000001"], impact="치명")
-    apart = chain("C-000004", ["F-000009"])
+    whole = esc.make_chain("C-000001", ["F-000001", "F-000002", "F-000003"])
+    part = esc.make_chain("C-000002", ["F-000002", "F-000001"])
+    stronger = esc.make_chain("C-000003", ["F-000001"], impact="치명")
+    apart = esc.make_chain("C-000004", ["F-000009"])
     assert overlap.dominates(whole, part) and not overlap.dominates(part, whole)
     # 고리가 모두 들어 있어도 등급이 더 높으면 덮이지 않는다.
     assert not overlap.dominates(whole, stronger)
@@ -77,8 +102,8 @@ def test_a_chain_inside_another_is_covered():
 
 
 def test_identical_chains_keep_the_first_one():
-    first = chain("C-000001", ["F-000001", "F-000002"])
-    second = chain("C-000002", ["F-000002", "F-000001"])
+    first = esc.make_chain("C-000001", ["F-000001", "F-000002"])
+    second = esc.make_chain("C-000002", ["F-000002", "F-000001"])
     kept, covered = overlap.split_covered([second, first])
     assert [c.id for c in kept] == ["C-000001"] and covered["C-000001"][0].id == "C-000002"
 
@@ -93,33 +118,36 @@ def test_related_means_half_of_the_smaller_chain():
 
 
 def test_a_part_of_an_established_chain_is_not_registered_again(project):
+    """ESC-20: 성립한 체인에 고리가 모두 들어 있고 등급도 높지 않은 체인은 그 체인의 일부이다."""
     ids = project.ids
 
     def respond(info, default):
-        if info["kind"] == KIND_BUNDLE and ids["link"] in info["assess"]:
+        if info["kind"] == KIND_BUNDLE and ids["header"] in info["assess"]:
             default["chains"] = [
-                esc.chain_draft([ids["link"], ids["host"], ids["bridge"]]),
-                esc.chain_draft([ids["host"], ids["link"]], impact="중간"),  # 앞 체인의 일부
-                esc.chain_draft([ids["host"]], impact="치명"),  # 등급이 더 높아 따로 둔다
+                esc.chain_draft(esc.spec_links(project)),
+                esc.chain_draft([ids["alloc"], ids["header"]], impact="중간"),  # 앞 체인의 일부
+                esc.chain_draft([ids["alloc"]], impact="치명"),  # 등급이 더 높아 따로 둔다
+                # 성립하지 못한 체인은 일부여도 버리지 않는다. 빠진 고리가 남아 있기 때문이다.
+                esc.chain_draft([ids["copy"]], likelihood="가능", impact="낮음"),
             ]
         return default
 
     run_escalate(project, esc.FakeWorker(respond))
     chains = project.store.list_chains()
-    assert [len(c.links) for c in chains] == [3, 1]
-    record = json.loads(
-        project.store.scalar("SELECT data FROM escalations WHERE work_unit_id = 'S3-000001'")
-    )
-    assert record["merged_chain_ids"] == ["C-000001"]
+    assert [len(c.links) for c in chains] == [3, 1, 1]
+    assert chains[2].status is ChainStatus.NOT_ESTABLISHED
+    record = esc.record_of(project, "S3-000001")
+    assert record.merged_chain_ids == ["C-000001"]
+    assert record.chain_ids == ["C-000001", "C-000002", "C-000003"]
 
 
 def test_escalation_does_not_break_an_established_chain(project):
     """영향 확대가 고리가 모자란 확대안을 내도 대상 체인은 성립한 채로 남는다."""
     ids = project.ids
-    spec = [ids["link"], ids["host"], ids["bridge"]]
+    spec = esc.spec_links(project)
 
     def respond(info, default):
-        if info["kind"] == KIND_BUNDLE and ids["link"] in info["assess"]:
+        if info["kind"] == KIND_BUNDLE and ids["header"] in info["assess"]:
             default["chains"] = [esc.chain_draft(spec)]
         if info["kind"] == KIND_ESCALATE:
             default["chains"] = [
@@ -130,7 +158,7 @@ def test_escalation_does_not_break_an_established_chain(project):
                     escalation_attempts=[ATTEMPT],
                 )
             ]
-            default["missing_links"] = [missing_link(0)]
+            default["missing_links"] = [esc.missing_link(0)]
         return default
 
     worker = esc.FakeWorker(respond)
@@ -140,7 +168,38 @@ def test_escalation_does_not_break_an_established_chain(project):
     assert target.escalation_attempts[0].failure_reason == ATTEMPT["failure_reason"]
     assert proposal.status is ChainStatus.NOT_ESTABLISHED and len(proposal.links) == 4
     # 확대 작업이 낸 빠진 고리와 체인은 다음 탐색의 출발점이 아니다.
-    assert worker.kinds() == [KIND_BUNDLE] * 3 + [KIND_ESCALATE]
+    assert worker.kinds() == [KIND_BUNDLE] * 2 + [KIND_ESCALATE]
+
+
+@pytest.mark.parametrize(
+    "weaker",
+    [
+        esc.grade("가능", "높음"),
+        {"caller_assumptions": [esc.assumption()]},
+        {"controller": esc.UNKNOWN, "caller_assumptions": [esc.assumption()]},
+        {"controller": esc.TRUSTED},
+    ],
+    ids=["낮은 등급", "호출자 가정", "값을 정하는 쪽 미상", "신뢰 주체"],
+)
+def test_escalation_never_demotes_an_established_chain(project, weaker):
+    """ESC-08: 확대 작업이 대상을 성립하지 않는 꼴로 다시 적어도, 대상은 성립한 채로 둔다."""
+    ids = project.ids
+    spec = esc.spec_links(project)
+
+    def respond(info, default):
+        if info["kind"] == KIND_BUNDLE and ids["header"] in info["assess"]:
+            default["chains"] = [esc.chain_draft(spec)]
+        if info["kind"] == KIND_ESCALATE:
+            draft = esc.chain_draft(spec, replaces=info["chain_id"], escalation_attempts=[ATTEMPT])
+            default["chains"] = [draft | weaker]
+        return default
+
+    run_escalate(project, esc.FakeWorker(respond))
+    (chain,) = project.store.list_chains()  # 같은 고리의 체인을 따로 만들지도 않는다
+    assert chain.status is ChainStatus.ESTABLISHED and chain.controller.who == "외부인"
+    assert chain.likelihood.grade == "유력" and chain.caller_assumptions == []
+    assert chain.attacker_standing is AttackerStanding.REPORTABLE
+    assert len(chain.escalation_attempts) == 1  # 시도한 내역은 남는다
 
 
 def test_a_chain_graded_low_is_not_established(project):
@@ -148,10 +207,10 @@ def test_a_chain_graded_low_is_not_established(project):
     ids = project.ids
 
     def respond(info, default):
-        if info["kind"] == KIND_BUNDLE and ids["link"] in info["assess"]:
+        if info["kind"] == KIND_BUNDLE and ids["header"] in info["assess"]:
             default["chains"] = [
-                esc.chain_draft([ids["link"], ids["host"]], likelihood="낮음"),
-                esc.chain_draft([ids["bridge"]], likelihood="가능"),
+                esc.chain_draft([ids["header"], ids["alloc"]], likelihood="낮음"),
+                esc.chain_draft([ids["copy"]], likelihood="가능"),
             ]
         return default
 
@@ -168,10 +227,10 @@ def test_a_chain_graded_low_is_not_established(project):
 
 def test_chains_made_by_escalation_are_not_escalated_again(project):
     ids = project.ids
-    spec = [ids["link"], ids["host"], ids["bridge"]]
+    spec = esc.spec_links(project)
 
     def respond(info, default):
-        if info["kind"] == KIND_BUNDLE and ids["link"] in info["assess"]:
+        if info["kind"] == KIND_BUNDLE and ids["header"] in info["assess"]:
             default["chains"] = [esc.chain_draft(spec)]
         if info["kind"] == KIND_ESCALATE:
             default["chains"] = [
@@ -193,88 +252,129 @@ def test_covered_chains_are_not_escalated(serial):
     ids = project.ids
 
     def respond(info, default):
-        if info["kind"] == KIND_BUNDLE and ids["link"] in info["assess"]:
-            default["chains"] = [esc.chain_draft([ids["link"], ids["host"]], impact="중간")]
+        if info["kind"] == KIND_BUNDLE and ids["header"] in info["assess"]:
+            default["chains"] = [esc.chain_draft([ids["header"], ids["alloc"]], impact="중간")]
         if info["kind"] == KIND_BUNDLE and ids["orphan"] in info["assess"]:
             default["chains"] = [
-                esc.chain_draft([ids["link"], ids["host"], ids["orphan"]], impact="높음")
+                esc.chain_draft([ids["header"], ids["alloc"], ids["orphan"]], impact="높음")
             ]
         return default
 
     worker = esc.FakeWorker(respond)
     run_escalate(project, worker)
-    targets = [call["chain_id"] for call in worker.calls if call["kind"] == KIND_ESCALATE]
-    assert len(project.store.list_chains()) == 2 and targets == ["C-000002"]
+    assert len(project.store.list_chains()) == 2
+    assert targets(worker, KIND_ESCALATE) == ["C-000002"]
+
+
+def capped(tmp_path, name: str):
+    text = f"[worker]\nconcurrency = 1\n[escalate]\n{name} = 1\n"
+    return esc.configured(tmp_path, text)
 
 
 def test_escalations_are_capped_per_round(tmp_path):
-    root = tmp_path / "projects"
-    with create_project(root, "demo") as p:
-        text = "[worker]\nconcurrency = 1\n[escalate]\nescalate_max_per_round = 1\n"
-        (p.directory / CONFIG_FILENAME).write_text(text, encoding="utf-8")
-    with open_project(root, "demo") as p:
-        ids = esc.setup_project(p)
+    with capped(tmp_path, "escalate_max_per_round") as p:
+        ids = p.ids
 
         def respond(info, default):
-            if info["kind"] == KIND_BUNDLE and ids["link"] in info["assess"]:
-                default["chains"] = [esc.chain_draft([ids["link"], ids["host"]], impact="중간")]
+            if info["kind"] == KIND_BUNDLE and ids["header"] in info["assess"]:
+                default["chains"] = [esc.chain_draft([ids["header"], ids["alloc"]], impact="중간")]
             if info["kind"] == KIND_BUNDLE and ids["orphan"] in info["assess"]:
                 default["chains"] = [esc.chain_draft([ids["orphan"]], impact="높음")]
             return default
 
         worker = esc.FakeWorker(respond)
         run_escalate(p, worker)
-        targets = [call["chain_id"] for call in worker.calls if call["kind"] == KIND_ESCALATE]
-        assert targets == ["C-000002"]  # 등급이 높은 체인을 고른다
-        row = p.store.conn.execute(
-            "SELECT data FROM events WHERE kind = 'escalate_skipped' ORDER BY id DESC"
-        ).fetchone()
-        skipped = json.loads(row["data"])
+        assert targets(worker, KIND_ESCALATE) == ["C-000002"]  # 등급이 높은 체인을 고른다
+        skipped = esc.events(p, "escalate_skipped")[-1]
         assert skipped["reason"] == REASON_ROUND_CAP and skipped["chains"] == ["C-000001"]
+
+
+def test_the_cap_takes_reportable_attackers_before_higher_grades(tmp_path):
+    """ESC-09, SRF-17: 상한 안에서는 보고할 만한 공격자의 체인을 먼저 고른다."""
+    with capped(tmp_path, "escalate_max_per_round") as p:
+        ids = p.ids
+
+        def respond(info, default):
+            if info["kind"] == KIND_BUNDLE and ids["header"] in info["assess"]:
+                default["chains"] = [esc.chain_draft([ids["header"], ids["alloc"]], impact="중간")]
+            if info["kind"] == KIND_BUNDLE and ids["orphan"] in info["assess"]:
+                default["chains"] = [
+                    esc.chain_draft([ids["orphan"]], impact="치명", attacker_model=[esc.PHYSICAL])
+                ]
+            return default
+
+        worker = esc.FakeWorker(respond)
+        run_escalate(p, worker)
+        first, second = p.store.list_chains()
+        assert second.status is ChainStatus.ESTABLISHED
+        assert second.attacker_standing is AttackerStanding.OTHER
+        assert targets(worker, KIND_ESCALATE) == [first.id]
+        assert esc.events(p, "escalate_skipped")[-1]["chains"] == [second.id]  # 버리지는 않는다
 
 
 def test_missing_links_of_overlapping_chains_are_searched_once(project):
     ids = project.ids
 
     def respond(info, default):
-        if info["kind"] == KIND_BUNDLE and ids["link"] in info["assess"]:
+        if info["kind"] == KIND_BUNDLE and ids["header"] in info["assess"]:
             default["chains"] = [
-                esc.chain_draft([ids["link"], ids["host"]], likelihood="가능"),
-                esc.chain_draft([ids["link"], ids["host"], ids["shared"]], likelihood="가능"),
-                esc.chain_draft([ids["bridge"]], likelihood="낮음"),
+                esc.chain_draft([ids["header"], ids["alloc"]], likelihood="가능"),
+                esc.chain_draft([ids["header"], ids["alloc"], ids["shared"]], likelihood="가능"),
+                esc.chain_draft([ids["copy"]], likelihood="낮음"),
             ]
-            default["missing_links"] = [missing_link(0), missing_link(1), missing_link(2)]
+            default["missing_links"] = [esc.missing_link(n) for n in range(3)]
         return default
 
     worker = esc.FakeWorker(respond)
     run_escalate(project, worker)
-    searches = [call for call in worker.calls if call["kind"] == KIND_MISSING]
     # 겹치는 두 체인은 같은 곳을 한 번만 찾고, 발생 가능성이 낮은 체인은 찾지 않는다.
-    assert len(searches) == 1 and searches[0]["chain_id"] == "C-000002"
+    assert targets(worker, KIND_MISSING) == ["C-000002"]
     assert len(project.store.list_chains()) == 3
 
 
 def test_missing_searches_are_capped_per_round(tmp_path):
-    root = tmp_path / "projects"
-    with create_project(root, "demo") as p:
-        text = "[worker]\nconcurrency = 1\n[escalate]\nmissing_max_per_round = 1\n"
-        (p.directory / CONFIG_FILENAME).write_text(text, encoding="utf-8")
-    with open_project(root, "demo") as p:
-        ids = esc.setup_project(p)
+    with capped(tmp_path, "missing_max_per_round") as p:
+        ids = p.ids
 
         def respond(info, default):
-            if info["kind"] == KIND_BUNDLE and ids["link"] in info["assess"]:
+            if info["kind"] == KIND_BUNDLE and ids["header"] in info["assess"]:
                 default["chains"] = [
-                    esc.chain_draft([ids["link"]], likelihood="가능", impact="낮음"),
-                    esc.chain_draft([ids["bridge"]], likelihood="가능", impact="높음"),
+                    esc.chain_draft([ids["header"]], likelihood="가능", impact="낮음"),
+                    esc.chain_draft([ids["copy"]], likelihood="가능", impact="높음"),
                 ]
-                default["missing_links"] = [missing_link(0), missing_link(1, "Orphan")]
+                default["missing_links"] = [esc.missing_link(0), esc.missing_link(1, "debug")]
             return default
 
         worker = esc.FakeWorker(respond)
         run_escalate(p, worker)
-        searches = [call["chain_id"] for call in worker.calls if call["kind"] == KIND_MISSING]
-        assert searches == ["C-000002"]
+        assert targets(worker, KIND_MISSING) == ["C-000002"]
+
+
+def test_a_wrong_next_location_is_dropped_and_the_result_is_kept(serial):
+    """다음에 찾아볼 곳은 길잡이일 뿐이다. 없는 곳을 적었다고 체인과 평가를 버리지 않는다."""
+    project = serial
+    ids = project.ids
+
+    def respond(info, default):
+        if info["kind"] == KIND_BUNDLE and ids["header"] in info["assess"]:
+            default["chains"] = [esc.chain_draft([ids["header"], ids["alloc"]], likelihood="가능")]
+            link = esc.missing_link(0)
+            link["next_locations"] += [
+                {"bundle_path": f"{esc.ROOT}/pseudo/none.c", "line_start": 1, "line_end": 2},
+                {"bundle_path": esc.path_of("jni"), "line_start": 9000, "line_end": 9001},
+            ]
+            default["missing_links"] = [link]
+        return default
+
+    worker = esc.FakeWorker(respond)
+    run_escalate(project, worker)
+    assert esc.events(project, "escalate_rejected") == []
+    (dropped,) = esc.events(project, "escalate_hint_dropped")
+    assert dropped["count"] == 2 and "증적 묶음에 없다" in dropped["examples"][0]
+    # 버린 길잡이도 작업 기록에 남는다 (WRK-13).
+    assert len(esc.record_of(project, "S3-000001").dropped_fields) == 2
+    # 맞게 적은 곳은 살아서, 다음 라운드가 그곳을 찾아본다.
+    assert targets(worker, KIND_MISSING) == ["C-000001"]
 
 
 # ---------------------------------------------------------------- 프롬프트와 사용량
@@ -282,9 +382,10 @@ def test_missing_searches_are_capped_per_round(tmp_path):
 
 def test_prompt_states_what_each_attacker_can_do():
     """공격자 전제가 가진 능력을 빠진 고리로 적어 체인이 성립하지 못하는 일을 막는다."""
-    assert "### 공격자 전제가 기본으로 가진 능력" in CRITERIA
-    assert "패키지 이름, 메타데이터, 컴포넌트, 코드를 마음대로 정한 앱을" in CRITERIA
-    assert "`missing_links`는 앱의 코드 안에서 찾아야 하는 프리미티브에만 쓴다" in CRITERIA
+    assert "### 공격자 전제가 기본으로 가진 능력" in CRITERIA and ATTACKER_TABLE in CRITERIA
+    assert all(f"| {model.value} |" in ATTACKER_TABLE for model in AttackerModel)
+    assert "대상이 해석하는 파일, 메시지, 스트림의 모든 바이트와 길이를 정한다" in CRITERIA
+    assert "`missing_links`는 대상의 코드 안에서 찾아야 하는 프리미티브에만 쓴다" in CRITERIA
     assert "다른 체인의 일부인 것" in CRITERIA
     assert "`missing_links`는 비운다" in TASKS[KIND_ESCALATE]
 
@@ -332,15 +433,16 @@ def test_covered_chains_share_one_report(serial):
     """RPT-02: 다른 체인에 덮이는 체인은 따로 보고서를 쓰지 않는다."""
     project = serial
     ids = project.ids
-    spec = [ids["link"], ids["host"], ids["bridge"]]
 
     def respond(info, default):
-        if info["kind"] == KIND_BUNDLE and ids["link"] in info["assess"]:
+        if info["kind"] == KIND_BUNDLE and ids["header"] in info["assess"]:
             default["chains"] = [
-                esc.chain_draft([ids["link"], ids["host"]], likelihood="확정(정적)", **REPRO)
+                esc.chain_draft([ids["header"], ids["alloc"]], likelihood="확정(정적)", **REPRO)
             ]
         if info["kind"] == KIND_BUNDLE and ids["orphan"] in info["assess"]:
-            default["chains"] = [esc.chain_draft(spec, likelihood="확정(정적)", **REPRO)]
+            default["chains"] = [
+                esc.chain_draft(esc.spec_links(project), likelihood="확정(정적)", **REPRO)
+            ]
         return default
 
     run_escalate(project, esc.FakeWorker(respond))
@@ -358,73 +460,137 @@ def test_covered_chains_share_one_report(serial):
     files = rep.reports(project)
     assert "vuln-C-000002.md" in files and "vuln-C-000001.md" not in files
     listing = files[CHAINS_MD]
-    assert "| C-000001 | 성립 | 확정(정적) |" in listing
+    assert "| C-000001 | 성립 |" in listing
     assert listing.count("`vuln-C-000002.md`") == 2  # 두 체인 모두 같은 보고서를 가리킨다
 
 
-REPRO = {"repro_draft": rep.REPRO}
-
-
-# ---------------------------------------------------------------- 큰 앱의 묶음
+# ---------------------------------------------------------------- 큰 대상의 묶음 (ESC-18)
 
 
 def test_reach_stops_at_the_depth_limit():
-    """생성자 규칙이 꼬리를 물면 어디서 출발해도 앱 전체에 닿는다. 걸음 수에 상한을 둔다."""
-    from sat.escalate.bundles import reachable
+    """상한 없이 따라가면 어디서 출발해도 거의 모든 코드에 닿는다. 걸음 수에 상한을 둔다."""
+    edges = {"a": {"b"}, "b": {"c", "x"}, "c": {"d"}, "d": {"e", "a"}, "x": {"y"}}
+    assert reachable(["a"], edges) == {"a", "b", "c", "d", "e", "x", "y"}
+    assert reachable(["a"], edges, depth=1) == {"a", "b"}
+    assert reachable(["a"], edges, depth=2) == {"a", "b", "c", "x"}
+    assert reachable(["a"], edges, depth=3) == {"a", "b", "c", "d", "x", "y"}
+    assert reachable(["c", "x"], edges, depth=1) == {"c", "d", "x", "y"}  # 뿌리가 여럿일 때
+    assert reachable(["e"], edges, depth=4) == {"e"}
 
-    edges = {"a": {"b"}, "b": {"c"}, "c": {"d"}, "d": {"e"}}
-    made = {"b": ["x"], "x": ["y"]}  # 생성자에 닿으면 그 클래스의 메서드로 넘어간다
-    assert reachable(["a"], edges, made) == {"a", "b", "c", "d", "e", "x", "y"}
-    assert reachable(["a"], edges, made, depth=1) == {"a", "b"}
-    assert reachable(["a"], edges, made, depth=2) == {"a", "b", "c", "x"}
-    assert reachable(["a"], edges, made, depth=3) == {"a", "b", "c", "d", "x", "y"}
+
+def small(n: int, count: int, group: str = GROUP_CALLER) -> Bundle:
+    root = {"unit_id": f"U-{n:06d}", "symbol": f"f{n}", "group": group, "kinds": [KIND_EXPORT]}
+    members = tuple(f"F-{n:03d}{i:03d}" for i in range(count))
+    return Bundle(f"entry:U-{n:06d}", f"진입점 후보 f{n}", members, root=root, group=group)
 
 
-def test_small_entry_bundles_are_packed_into_one_job():
-    from sat.escalate.bundles import Bundle, pack_small
-
-    bundles = [
-        Bundle("entry:F-000001", "진입점 F-000001", ("F-000001", "F-000002")),
-        Bundle("entry:F-000003", "진입점 F-000003", ("F-000003",)),
-        Bundle("entry:F-000004", "진입점 F-000004", ("F-000004", "F-000002")),
-        Bundle("entry:F-000005", "진입점 F-000005", ("F-000005", "F-000006", "F-000007")),
-        Bundle("entry:F-000008", "진입점 F-000008", ("F-000008",)),
-    ]
+def test_small_bundles_are_packed_into_one_job():
+    """발견이 몇 건뿐인 묶음은 같은 무리 안에서 상한까지 모아 한 작업으로 한다."""
+    bundles = [small(1, 2), small(2, 1), small(3, 1), small(4, 3), small(5, 1)]
     packed = pack_small(bundles, 4)
-    assert [b.key for b in packed] == ["entry:F-000001+2", "entry:F-000005+1"]
-    assert packed[0].finding_ids == ("F-000001", "F-000002", "F-000003", "F-000004")
-    assert "외 진입점 2개" in packed[0].label
+    assert [b.key for b in packed] == ["entry:U-000001+2", "entry:U-000004+1"]
+    assert packed[0].finding_ids == sum((b.finding_ids for b in bundles[:3]), ())
+    assert packed[0].label == "진입점 후보 f1 외 진입점 후보 2개"
+    # 모은 묶음은 든 뿌리를 모두 적는다.
+    assert packed[0].root == {"merged": [b.root for b in bundles[:3]]}
+    assert packed[0].group == GROUP_CALLER
     everything = {fid for b in bundles for fid in b.finding_ids}
     assert {fid for b in packed for fid in b.finding_ids} == everything  # 빠지는 발견이 없다
     assert pack_small(bundles[:1], 4) == bundles[:1]
+    # 무리가 다른 묶음은 모으지 않는다. 할당하는 순서가 무리를 따르기 때문이다 (ESC-29).
+    mixed = [small(1, 1, GROUP_DIRECT), small(2, 1), small(3, 1)]
+    assert [b.key for b in pack_small(mixed, 4)] == ["entry:U-000001", "entry:U-000002+1"]
 
 
-def test_entry_bundles_do_not_repeat_each_others_findings(project):
-    """진입점이 많은 앱에서 같은 발견이 진입점 묶음마다 실리지 않게 한다."""
-    from sat.models.records import FindingKind
+def finding_at(project, unit: int, **overrides) -> str:
+    """검토 단위 하나에 부실 코드 하나를 등록한다. 원문 파일은 두지 않는다."""
+    fields = finding_fields(
+        id=project.store.next_id("F"),
+        location=[
+            make_location(
+                bundle_path=f"extracted/native/demo/pseudo/part-{unit:04d}.c",
+                symbol=f"sub_{0x1000 * unit:X}",
+                native=make_native(unit),
+            )
+        ],
+        tier=Tier.ASSIST,
+        **overrides,
+    )
+    project.store.add_finding(Finding(**fields))
+    return fields["id"]
 
-    first = esc.add_finding(project, 8, 3, kind=FindingKind.ENTRY, pre=None)
-    second = esc.add_finding(project, 8, 3, kind=FindingKind.ENTRY, pre=None)
-    bundles = [b for b in esc.build_bundles(project) if b.key.startswith("entry:")]
-    members = [fid for b in bundles for fid in b.finding_ids]
-    assert sorted(members) == sorted({first, second, project.ids["orphan"]})  # 한 번씩만
-    assert len(bundles) == 1  # 둘째 진입점의 묶음은 첫 묶음에 모두 들어 있어 따로 두지 않는다
+
+def test_many_entry_candidates_do_not_multiply_the_bundles(tmp_path):
+    """ESC-18: 진입점 후보가 많아도 공용 코드의 발견을 후보마다 거듭 싣지 않는다.
+
+    AAA에서는 내보낸 진입점 이백 개가 같은 공용 코드에 닿으면 그 발견 사십 건이 묶음 이백 개에
+    모두 실렸다. 여기서는 발견마다 한 번만 실리고, 작은 묶음은 모아 작업의 수도 줄인다.
+    """
+    hub, shared, roots = 1, range(2, 42), range(101, 301)
+    with create_project(tmp_path / "projects", "demo") as p:
+        store = p.store
+        store.add_units([make_unit(n) for n in (hub, *shared, *roots)])
+        with store.transaction():
+            for callee in shared:
+                store.execute(
+                    "INSERT INTO call_edges VALUES (?, ?)", [esc.unit_id(hub), esc.unit_id(callee)]
+                )
+            for caller in roots:
+                store.execute(
+                    "INSERT INTO call_edges VALUES (?, ?)", [esc.unit_id(caller), esc.unit_id(hub)]
+                )
+        store.replace_entry_candidates(
+            EntryCandidate(
+                binary_id=esc.BINARY_ID,
+                unit_id=esc.unit_id(n),
+                symbol=f"export_{n}",
+                kinds=[KIND_EXPORT],
+                group=GROUP_CALLER,
+                routes=["exported-api"],
+                evidence=["내보낸 함수의 표"],
+            )
+            for n in roots
+        )
+        common = [finding_at(p, n) for n in shared]
+        own = [finding_at(p, n) for n in roots]
+        store.set_meta(stages.META_STAGE, "S3")
+
+        bundles = build_bundles(p)
+        carried = [fid for b in bundles for fid in (*b.finding_ids, *b.bridge_ids)]
+        assert sorted(carried) == sorted([*common, *own])  # 모든 발견이 꼭 한 번씩 실린다
+        assert max(len(b.finding_ids) for b in bundles) == 30
+        # 첫 후보가 공용 코드의 발견을 모두 싣고 둘로 나뉜다. 나머지 후보의 한 건짜리 묶음은
+        # 서른 건씩 모인다.
+        assert [len(b.finding_ids) for b in bundles] == [30] * 8
+        assert bundles[0].root["symbol"] == "export_101" and len(bundles[2].root["merged"]) == 30
+        stats = plan_stats(bundles)
+        assert (stats["bundles"], stats["findings"], stats["slots"]) == (8, 240, 240)
+        assert stats["average_repeat"] == 1.0 and stats["by_group"][GROUP_CALLER] == 8
+
+        created = plan_base(p)
+        assert len(created) == 8 and bundle_plan_blocked(p) is None
+        payloads = [p.queue.get(wu).payload for wu in created]
+        assert sum(len(payload["assess_ids"]) for payload in payloads) == 240
+        # 모은 묶음의 프롬프트에는 든 진입점 후보가 모두 실린다.
+        prompt = build_escalate_prompt(p, payloads[-1])
+        section = prompt.split("[이 묶음의 진입점 후보]\n", 1)[1].split("\n\n", 1)[0]
+        assert (
+            len(section.split("\n")) == 30
+            and "- export_300 (U-000300): 무리 호출자 의존" in section
+        )
+        assert plan_base(p) == []  # 다시 불러도 같은 묶음을 또 계획하지 않는다
 
 
 def test_pending_bundles_of_an_older_scheme_are_planned_again(serial):
     """묶는 방식이 바뀌면, 앞선 방식으로 계획해 두고 아직 하지 않은 작업을 닫고 다시 계획한다."""
-    from sat.escalate.bundles import BUNDLE_SCHEME
-    from sat.escalate.run import plan_base
-    from sat.orchestrator.queue import WorkUnit
-
     project = serial
     stale = {
         "kind": KIND_BUNDLE,
-        "bundle": "component:a.Main#old/7",
+        "bundle": "entry:F-000001#old/7",
         "label": "예전 방식의 묶음",
-        "finding_ids": [project.ids["link"], project.ids["host"]],
+        "finding_ids": [project.ids["header"], project.ids["alloc"]],
         "bridge_ids": [],
-        "assess_ids": [project.ids["link"]],
+        "assess_ids": [project.ids["header"]],
         "candidates": [],
         "context_unit_ids": [],
     }
@@ -433,27 +599,19 @@ def test_pending_bundles_of_an_older_scheme_are_planned_again(serial):
     assert project.queue.get("S3-000001").state == "retired"
     payloads = [project.queue.get(wu).payload for wu in planned]
     assert {p["scheme"] for p in payloads} == {BUNDLE_SCHEME}
-    assert project.ids["link"] in {fid for p in payloads for fid in p["assess_ids"]}
+    assert project.ids["header"] in {fid for p in payloads for fid in p["assess_ids"]}
     assert plan_base(project) == []  # 다시 불러도 같은 일을 또 계획하지 않는다
 
 
 def test_a_new_finding_from_this_stage_does_not_replan_the_bundles(tmp_path):
     """이 단계에서 찾은 발견이 묶음의 경계를 밀어도, 이미 계획한 묶음을 다시 계획하지 않는다."""
-    from sat.escalate.run import plan_base
-
-    root = tmp_path / "projects"
-    with create_project(root, "demo") as p:
-        text = "[escalate]\nbundle_max_findings = 2\n"
-        (p.directory / CONFIG_FILENAME).write_text(text, encoding="utf-8")
-    with open_project(root, "demo") as p:
-        esc.setup_project(p)
+    with esc.configured(tmp_path, "[escalate]\nbundle_max_findings = 2\n") as p:
         first = plan_base(p)
         assert first
         # 워커가 경로를 따라가다 찾은 발견. 부실 코드라면 그 작업이 단독 평가도 함께 낸다.
-        esc.add_finding(p, 3, 6, stage="S3", kind=esc.FindingKind.IMPACT, cap=None)
+        esc.add_finding(p, 3, 12, stage="S3", kind=FindingKind.IMPACT, cap=None)
         assert plan_base(p) == []
-        states = {p.queue.get(wu).state for wu in first}
-        assert states == {"pending"}
+        assert {p.queue.get(wu).state for wu in first} == {"pending"}
 
 
 # ---------------------------------------------------------------- 선별 평가 (ESC-22)
@@ -470,19 +628,32 @@ def triage_project(root, extra: str = ""):
     return handle, p
 
 
-def triage_answer(default: dict, grades: dict[str, tuple[str, str, bool]]) -> dict:
-    for item in default["assessments"]:
-        if item["finding_id"] in grades:
+def triage_grades(ids: dict) -> dict[str, tuple[str, str, bool]]:
+    return {
+        ids["header"]: ("가능", "낮음", True),  # 이어 붙일 재료
+        ids["alloc"]: ("가능", "중간", False),
+        ids["copy"]: ("가능", "높음", False),
+        ids["shared"]: ("가능", "낮음", False),  # 걸러진다
+        ids["orphan"]: ("낮음", "높음", True),  # 방어 코드가 있어 걸러진다
+    }
+
+
+def triage_respond(ids: dict):
+    grades = triage_grades(ids)
+
+    def respond(info, default):
+        if info["kind"] != "triage":
+            return default
+        for item in default["assessments"]:
             likelihood, impact, chainable = grades[item["finding_id"]]
             item.update(esc.grade(likelihood, impact), chainable=chainable)
-    return default
+        return default
+
+    return respond
 
 
 def test_selection_keeps_what_can_feed_a_chain():
     """영향 등급만으로 거르지 않는다. 이어 붙일 재료는 영향이 낮아도 남긴다."""
-    from sat.escalate.overlap import IMPACT_ORDER
-    from sat.escalate.triage import keeps
-    from sat.models.records import Assessment, Impact
 
     def judge(likelihood: str, impact: str, chainable: bool) -> bool:
         assessment = Assessment(
@@ -501,8 +672,6 @@ def test_selection_keeps_what_can_feed_a_chain():
 
 
 def test_triage_answer_must_cover_every_record_once():
-    from sat.escalate.triage import validate_triage
-
     payload = {"finding_ids": ["F-000001", "F-000002"]}
 
     def item(fid: str, likelihood: str = "가능") -> dict:
@@ -529,23 +698,10 @@ def test_triage_runs_first_and_only_the_kept_findings_are_chained(tmp_path):
 
     남은 것은 묶음 작업이 원문으로 다시 평가한다.
     """
-    from sat.escalate.triage import META_TRIAGE
-
     handle, project = triage_project(tmp_path / "projects")
     try:
         ids = project.ids
-        grades = {
-            ids["link"]: ("가능", "낮음", True),  # 이어 붙일 재료
-            ids["host"]: ("가능", "중간", False),
-            ids["bridge"]: ("가능", "높음", False),
-            ids["shared"]: ("가능", "낮음", False),  # 걸러진다
-            ids["orphan"]: ("낮음", "높음", True),  # 방어 코드가 있어 걸러진다
-        }
-
-        def respond(info, default):
-            return triage_answer(default, grades) if info["kind"] == "triage" else default
-
-        worker = esc.FakeWorker(respond)
+        worker = esc.FakeWorker(triage_respond(ids))
         summary = run_escalate(project, worker)
         assert summary.stage == "S4"
         assert worker.kinds()[0] == "triage" and worker.kinds().count("triage") == 1
@@ -554,7 +710,7 @@ def test_triage_runs_first_and_only_the_kept_findings_are_chained(tmp_path):
         assert set(first["findings"]) == set(ids.values())
 
         bundled = {fid for call in worker.calls[1:] for fid in call["findings"]}
-        assert bundled == {ids["link"], ids["host"], ids["bridge"]}
+        assert bundled == {ids["header"], ids["alloc"], ids["copy"]}
         assessments = {a.finding_id: a for a in project.store.list_assessments()}
         assert set(assessments) == set(ids.values())  # ESC-02: 모든 부실 코드에 단독 평가가 있다
         assert {fid for fid, a in assessments.items() if a.triage} == {ids["shared"], ids["orphan"]}
@@ -567,9 +723,7 @@ def test_triage_runs_first_and_only_the_kept_findings_are_chained(tmp_path):
         handle.__exit__(None, None, None)
 
 
-def test_triage_is_only_for_apps_with_many_findings(project):
-    from sat.escalate.triage import triage_enabled
-
+def test_triage_is_only_for_targets_with_many_findings(project):
     assert project.config.escalate.triage == "auto"
     assert not triage_enabled(project)  # 부실 코드가 몇 건뿐이다
     assert triage_enabled(project, sloppy_count=1000)
@@ -607,23 +761,9 @@ def test_interrupted_triage_resumes_and_failed_batches_are_split(tmp_path):
 
 def test_triage_only_stops_before_chaining_and_reports_the_thresholds(tmp_path):
     """선별만 돌리고 멈춰, 기준마다 남는 수와 묶음 수를 보고 정할 수 있게 한다."""
-    from sat.escalate.run import triage_report
-
     handle, project = triage_project(tmp_path / "projects")
     try:
-        ids = project.ids
-        grades = {
-            ids["link"]: ("가능", "낮음", True),
-            ids["host"]: ("가능", "중간", False),
-            ids["bridge"]: ("가능", "높음", False),
-            ids["shared"]: ("가능", "낮음", False),
-            ids["orphan"]: ("낮음", "높음", True),
-        }
-
-        def respond(info, default):
-            return triage_answer(default, grades) if info["kind"] == "triage" else default
-
-        worker = esc.FakeWorker(respond)
+        worker = esc.FakeWorker(triage_respond(project.ids))
         summary = run_escalate(project, worker, triage_only=True)
         assert summary.status == "선별 완료" and summary.stage == "S3"
         assert worker.kinds() == ["triage"] and project.store.list_chains() == []
@@ -631,11 +771,10 @@ def test_triage_only_stops_before_chaining_and_reports_the_thresholds(tmp_path):
         assert report["triaged"] == 5 and report["chainable"] == 2
         assert report["by_impact"] == {"치명": 0, "높음": 2, "중간": 1, "낮음": 2}
         kept = {grade: row["kept"] for grade, row in report["by_threshold"].items()}
-        assert kept == {
-            "높음": 2,
-            "중간": 3,
-            "낮음": 4,
-        }  # 방어 코드가 있는 것은 어느 기준에서도 빠진다
+        # 방어 코드가 있는 것은 어느 기준에서도 빠진다.
+        assert kept == {"높음": 2, "중간": 3, "낮음": 4}
+        # 걸러진 것이 빠지면 묶음도 줄어든다. `낮음`까지 남기면 `add_size`의 발견이 돌아온다.
+        assert report["by_threshold"]["중간"]["bundles"] == 1
         # 이어서 실행하면 선별을 다시 하지 않고 체인 구성으로 넘어간다.
         done = run_escalate(project, worker)
         assert done.stage == "S4" and worker.kinds().count("triage") == 1
@@ -643,40 +782,8 @@ def test_triage_only_stops_before_chaining_and_reports_the_thresholds(tmp_path):
         handle.__exit__(None, None, None)
 
 
-# ---------------------------------------------------------------- 실제 실행에서 드러난 낭비
-
-
-def test_a_wrong_next_location_is_dropped_and_the_result_is_kept(serial):
-    """다음에 찾아볼 곳은 길잡이일 뿐이다. 없는 곳을 적었다고 체인과 평가를 버리지 않는다."""
-    project = serial
-    ids = project.ids
-
-    def respond(info, default):
-        if info["kind"] == KIND_BUNDLE and ids["link"] in info["assess"]:
-            default["chains"] = [esc.chain_draft([ids["link"], ids["host"]], likelihood="가능")]
-            link = missing_link(0)
-            link["next_locations"] += [
-                {"bundle_path": "extracted/java/없는/파일.java", "line_start": 1, "line_end": 2},
-                {"bundle_path": esc.path_of("Sync"), "line_start": 9000, "line_end": 9001},
-            ]
-            default["missing_links"] = [link]
-        return default
-
-    worker = esc.FakeWorker(respond)
-    run_escalate(project, worker)
-    rows = project.store.query("SELECT kind, data FROM events ORDER BY id")
-    kinds = [row["kind"] for row in rows]
-    assert "escalate_rejected" not in kinds
-    (dropped,) = [json.loads(row["data"]) for row in rows if row["kind"] == "escalate_hint_dropped"]
-    assert dropped["count"] == 2 and "증적 묶음에 없다" in dropped["examples"][0]
-    # 맞게 적은 곳은 살아서, 다음 라운드가 그곳을 찾아본다.
-    assert [call["chain_id"] for call in worker.calls if call["kind"] == KIND_MISSING]
-
-
 def rediscover(project, finding_id: str) -> None:
     """묶음 작업이 원문을 따라가다, 선별에서 걸러진 부실 코드를 다시 찾아 평가한 것."""
-    from sat.models.records import Assessment, Origin
-
     project.store.save_assessment(
         Assessment(finding_id=finding_id, origin=Origin(stage="S3", run_id="run-1"), **esc.grade())
     )
@@ -685,29 +792,15 @@ def rediscover(project, finding_id: str) -> None:
 def triaged(root):
     """선별까지 끝나 `shared`와 `orphan`이 걸러진 프로젝트."""
     handle, project = triage_project(root)
-    ids = project.ids
-    grades = {
-        ids["link"]: ("가능", "낮음", True),
-        ids["host"]: ("가능", "중간", False),
-        ids["bridge"]: ("가능", "높음", False),
-        ids["shared"]: ("가능", "낮음", False),
-        ids["orphan"]: ("낮음", "높음", True),
-    }
-
-    def respond(info, default):
-        return triage_answer(default, grades) if info["kind"] == "triage" else default
-
-    run_escalate(project, esc.FakeWorker(respond), triage_only=True)
+    run_escalate(project, esc.FakeWorker(triage_respond(project.ids)), triage_only=True)
     return handle, project
 
 
 def test_a_rediscovered_finding_does_not_replan_the_bundles(tmp_path):
     """ESC-22: 걸러진 발견을 묶음 작업이 다시 찾아 평가해도, 끝난 묶음을 다시 계획하지 않는다.
 
-    실제 앱에서는 재시작할 때마다 이런 발견이 새 재료로 잡혀, 이미 끝난 묶음이 다시 계획되었다.
+    AAA에서는 재시작할 때마다 이런 발견이 새 재료로 잡혀, 이미 끝난 묶음이 다시 계획되었다.
     """
-    from sat.escalate.run import plan_base
-
     handle, project = triaged(tmp_path / "projects")
     try:
         first = plan_base(project)
@@ -721,10 +814,6 @@ def test_a_rediscovered_finding_does_not_replan_the_bundles(tmp_path):
 
 def test_a_bundle_replanned_for_a_handled_finding_is_closed(tmp_path):
     """앞선 판본이 그렇게 다시 계획해 둔 작업은, 할 일이 없으므로 닫는다."""
-    from sat.escalate.bundles import BUNDLE_SCHEME
-    from sat.escalate.run import plan_base
-    from sat.orchestrator.queue import WorkUnit
-
     handle, project = triaged(tmp_path / "projects")
     try:
         queue = project.queue

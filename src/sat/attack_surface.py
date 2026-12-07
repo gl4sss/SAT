@@ -1,7 +1,7 @@
-"""코드 검토와 체인 조사에 공통으로 쓰는 공격 표면 선택지.
+"""공격 표면의 선택지와 워커용 설명 (SRF-10, SRF-11).
 
-선택은 조사의 우선순위이다. 검토 범위를 줄이지 않는다. 체인에는 값이 들어오는 외부 경로를 따로
-적게 하고(`entry_surfaces`), 라운드의 상한 안에서 선택한 경로의 체인을 먼저 다시 추적한다.
+선택은 조사의 우선순위이며 검토 범위와 기록 기준을 바꾸지 않는다. 코드 검토는 선택과
+관계없이 검토 대상 전체를 읽는다. 경로의 이름은 진입점 후보의 경로(SRF-01)와 같다.
 """
 
 from __future__ import annotations
@@ -10,46 +10,47 @@ from enum import StrEnum
 
 
 class EntrySurface(StrEnum):
-    """체인의 출발점이 되는 값이 앱에 들어오는 외부 경로."""
+    """체인의 출발 값이 대상 바이너리로 들어오는 경로."""
 
-    DEEP_LINK = "deep-link"
-    WEB_CONTENT = "web-content"
-    FILE_IMPORT = "file-import"
-    PUSH = "push"
-    SERVER_RESPONSE = "server-response"
+    EXPORTED_API = "exported-api"
+    JNI = "jni"
+    FILE_PARSE = "file-parse"
     NETWORK = "network"
+    IPC = "ipc"
+    DEVICE = "device"
+    CLI_ENV = "cli-env"
 
 
 ALL = "all"
-EXTERNAL = "external"
 ATTACK_SURFACES = {
     ALL: "모든 공격 표면",
-    EXTERNAL: (
-        "외부에서 전달되는 입력 전반(링크, 웹 콘텐츠, 파일, 푸시, 제작사가 아닌 쪽이 정하는 "
-        "서버 응답, 네트워크)"
+    EntrySurface.EXPORTED_API: "대상 바이너리가 내보낸 함수의 인자 (호출자가 정한다)",
+    EntrySurface.JNI: "JNI 함수의 인자 (앱 계층이 넘긴다)",
+    EntrySurface.FILE_PARSE: "대상이 읽어 해석하는 파일과 스트림의 내용",
+    EntrySurface.NETWORK: "네트워크로 받는 데이터",
+    EntrySurface.IPC: (
+        "프로세스 간 통신으로 받는 데이터 (바인더, 유닉스 소켓, 파이프, 공유 메모리, 넷링크)"
     ),
-    EntrySurface.DEEP_LINK: "외부 링크와 브라우저에서 앱으로 전달되는 URI",
-    EntrySurface.WEB_CONTENT: "제작사가 아닌 쪽이 내용을 정할 수 있는 웹 페이지와 WebView 콘텐츠",
-    EntrySurface.FILE_IMPORT: "공유·열기 등으로 앱에 전달되는 외부 파일",
-    EntrySurface.PUSH: "외부에서 전달되는 푸시 메시지와 알림 데이터",
-    EntrySurface.SERVER_RESPONSE: (
-        "제작사가 아닌 쪽(다른 이용자, 제3자 서버)이 내용을 정하는 서버 응답과 내려받은 콘텐츠"
-    ),
-    EntrySurface.NETWORK: "네트워크 중간자가 바꿀 수 있는 통신 내용",
+    EntrySurface.DEVICE: "장치 제어 호출과 커널 모듈이 사용자 공간에 여는 연산 표로 받는 값",
+    EntrySurface.CLI_ENV: "명령줄 인자, 환경 변수, 표준 입력",
 }
 
-# 값을 정하는 쪽이 누구인지에 대한 규칙. 워커용 지침 여러 곳에 같은 말로 넣는다.
+# 값을 정하는 쪽이 누구인지에 대한 규칙 (SRF-06). 워커용 지침 여러 곳에 같은 말로 넣는다.
 VENDOR_RULE = (
-    "값을 정하는 쪽이 앱 제작사 자신뿐인 서버 응답이나 웹 페이지는 외부 입력으로 보지 않는다. "
-    "제작사가 아닌 쪽(다른 이용자, 제3자 서버, 이동해 간 외부 페이지)이 그 값을 정할 수 있다는 "
-    "근거가 원문에 있을 때만 외부 입력으로 다룬다."
+    "값을 정하는 쪽이 신뢰 주체(제작사의 서버, 서명이 검증된 구성요소, 관리자 권한의 프로세스, "
+    "계약대로 부르는 호출자)뿐이면 외부 입력으로 보지 않는다. 외부인이 그 값을 정할 수 있다는 "
+    "근거가 원문에 있을 때만 외부 입력으로 다룬다. 같은 제품의 다른 데몬과 낮은 권한의 "
+    "프로세스가 넘기는 값은 신뢰 주체의 값이 아니다."
 )
-SERVER_RULE = "서버 측 동작은 APK만으로 확정하지 않는다. 확인하지 못한 것으로 적는다."
+STATIC_RULE = (
+    "대상을 실행하지 않았다. 호출자가 실제로 무엇을 넘기는지, 서버가 무엇을 보내는지는 대상 "
+    "바이너리만으로 확정하지 않는다. 확인하지 못한 것으로 적는다."
+)
 
 
 def expand(selected: tuple[str, ...]) -> frozenset[EntrySurface]:
-    """선택값이 가리키는 외부 경로들. `all`과 `external`은 모든 외부 경로이다."""
-    if ALL in selected or EXTERNAL in selected:
+    """선택값이 가리키는 경로들. `all`은 모든 경로이다."""
+    if ALL in selected:
         return frozenset(EntrySurface)
     return frozenset(EntrySurface(key) for key in selected)
 
@@ -62,24 +63,22 @@ def focus_text(selected: tuple[str, ...]) -> str:
     """선택값을 워커용 지침으로 바꾼다. 검토 범위를 축소하지 않는다."""
     if selected == (ALL,):
         return (
-            "## 선택한 공격 표면\n\n모든 공격 표면. 외부 입력과 같은 기기의 앱이 제공하는 입력을 "
-            "각각 실제 진입 경로와 함께 살핀다. 특정 경로를 우선하지 않는다. " + SERVER_RULE
+            "## 선택한 공격 표면\n\n모든 공격 표면. 값이 대상 바이너리로 들어오는 경로를 "
+            "각각 실제 진입 경로와 함께 살핀다. 특정 경로를 우선하지 않는다. " + STATIC_RULE
         )
     chosen = ", ".join(f"`{key}`: {ATTACK_SURFACES[key]}" for key in selected)
     return (
         "## 선택한 공격 표면\n\n"
         f"{chosen}\n\n"
-        "공격자가 외부에서 통제할 수 있는 값이 앱에 들어오는 경로를 우선 추적한다. "
-        "선택한 경로로 실제 전달되는 입력을 출발점으로 한 체인에 조사 시간을 먼저 쓴다. "
-        "같은 기기에 악성 앱을 설치해야만 성립하는 경로는 그다음에 본다. "
+        "선택한 경로로 실제 들어오는 값을 출발점으로 한 체인에 조사 시간을 먼저 쓴다. "
         f"{VENDOR_RULE} "
         "진입점, 값 전달, 검증, 영향 지점을 구분해 추적하고, 원문 열람이 허용된 작업에서는 "
-        "각 고리를 코드 원문으로 확인한다. "
-        "외부에서 해당 값을 통제할 수 있다는 증거가 없으면 가능성으로만 적는다. "
+        "각 고리를 원문으로 확인한다. "
+        "외부인이 해당 값을 정할 수 있다는 증거가 없으면 가능성으로만 적는다. "
         "선택은 조사 우선순위이며 범위 제외 규칙이 아니다. 할당된 코드와 발견은 "
         "모두 처리하고, 다른 공격 표면의 성립 가능한 체인도 버리지 않는다. "
-        "앱에 고정된 비밀값이나 인증 요청의 결함처럼 선택한 경로와 무관한 부실 코드도 평소와 "
-        f"같은 기준으로 기록한다. {SERVER_RULE}"
+        "선택한 경로와 무관한 부실 코드도 평소와 같은 기준으로 기록한다. "
+        f"{STATIC_RULE}"
     )
 
 
@@ -107,12 +106,10 @@ def entry_guide() -> str:
         f"| `{surface.value}` | {ATTACK_SURFACES[surface]} |" for surface in EntrySurface
     )
     return (
-        "### 체인이 들어오는 외부 경로 (`entry_surfaces`)\n\n"
-        "체인마다, 출발점이 되는 값이 앱에 들어오는 외부 경로를 아래에서 골라 적는다. 여럿이면 "
-        "모두 적는다.\n\n"
+        "### 출발 값이 들어오는 경로 (`entry_surfaces`)\n\n"
+        "체인마다, 출발점이 되는 값이 대상 바이너리로 들어오는 경로를 아래에서 골라 적는다. "
+        "여럿이면 모두 적는다.\n\n"
         "| 값 | 뜻 |\n|---|---|\n"
         f"{rows}\n\n"
-        "외부 경로가 아니면 빈 목록으로 둔다. 같은 기기의 앱이 보낸 인텐트로만 시작하는 체인, "
-        f"기기를 직접 다뤄야 하는 체인이 그렇다. {VENDOR_RULE} 제작사의 서버만이 값을 정하는 "
-        "체인도 빈 목록으로 둔다."
+        f"{VENDOR_RULE} 신뢰 주체만이 값을 정하는 체인은 이 칸을 빈 목록으로 둔다."
     )

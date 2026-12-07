@@ -18,16 +18,21 @@ from typing import Protocol
 from sat.extract.base import CACHE_DIR
 from sat.models import worker_schema
 from sat.models.records import (
+    FLAG_SWITCH_ON_TABLE,
+    FLAG_WARNED,
     ExclusionReason,
     FindingStatus,
     RequestType,
     ReviewState,
     Run,
     Scope,
+    SourceKind,
+    UnitKind,
 )
 from sat.orchestrator import stages
 from sat.orchestrator.queue import DONE, FAILED, Validation, WorkUnit, run_stage
 from sat.project import EVIDENCE_DIR, META_TARGETS, Project
+from sat.review import crosscheck
 from sat.review.apply import MODE_PILOT, MODE_RECHECK, MODE_REVIEW, apply_review
 from sat.review.chunker import STAGE, SourceCache, build_chunks, plan_work_units
 from sat.review.prompt import build_review_prompt, prompt_version
@@ -44,6 +49,8 @@ from sat.userreq.requests import (
 PILOT_STAGE = "S2-pilot"
 RECHECK_STAGE = "S2-recheck"
 META_RECHECK = "recheck_result"
+META_CROSSCHECK = crosscheck.META_RESULT
+CROSS_STAGE = crosscheck.CROSS_STAGE
 MAX_PASSES = 8
 META_RUN_ID = "current_run_id"
 META_USAGE = "usage_totals"
@@ -80,6 +87,7 @@ class ReviewSummary:
     split: int = 0
     unreviewable: list[str] = field(default_factory=list)
     recheck: dict | None = None
+    crosscheck: dict | None = None
     stage: str = "S2"
 
 
@@ -216,6 +224,16 @@ def _expected_calls(project: Project, payload: dict) -> dict[str, list[str] | No
     return expected
 
 
+def _candidates(project: Project, payload: dict) -> set[str]:
+    """REV-29: 이 작업에 든 단위 가운데 진입점 후보인 것. 후보마다 판정이 있어야 한다."""
+    ids = [unit["unit_id"] for unit in payload["units"]]
+    marks = ",".join("?" for _ in ids)
+    rows = project.store.query(
+        f"SELECT unit_id FROM entry_candidates WHERE unit_id IN ({marks})", ids
+    )
+    return {row["unit_id"] for row in rows}
+
+
 def _process(
     project: Project,
     worker: Worker,
@@ -248,7 +266,13 @@ def _process(
         if not result.ok:
             return failed_call(result)
         check = validate_review(
-            wu.payload, result.output, source, _expected_calls(project, wu.payload), threshold
+            wu.payload,
+            result.output,
+            source,
+            _expected_calls(project, wu.payload),
+            threshold,
+            candidates=_candidates(project, wu.payload),
+            config=project.config,
         )
         checks[wu.id] = check
         if not check.ok:
@@ -361,17 +385,23 @@ def plan_review(project: Project) -> int:
 # ---------------------------------------------------------------- 시험 실행 (REV-25)
 
 
+# 표본의 층: 대상 바이너리와 원문 종류 (REV-14). 미탐률은 원문 종류별로 낸다 (REV-20).
+_STRATA = (
+    "SELECT unit_id, COALESCE(json_extract(data, '$.native.binary_sha256'), '') AS sha, "
+    "COALESCE(json_extract(data, '$.native.source_kind'), '미상') AS source FROM units "
+)
+
+
 def pilot_sample(project: Project) -> set[str]:
-    """검토 대상의 일정 비율을 코드 종류별 비율을 유지해 고정 시드로 뽑는다."""
+    """검토 대상의 일정 비율을 대상 바이너리와 원문 종류의 비율을 유지해 고정 시드로 뽑는다."""
     ratio = project.config.review.pilot_ratio
     rows = project.store.query(
-        "SELECT unit_id, code_kind FROM units WHERE scope = ? AND review_state = ? "
-        "ORDER BY unit_id",
+        _STRATA + "WHERE scope = ? AND review_state = ? ORDER BY unit_id",
         [Scope.IN_SCOPE, ReviewState.NOT_REVIEWED],
     )
     by_kind: dict[str, list[str]] = {}
     for row in rows:
-        by_kind.setdefault(row["code_kind"], []).append(row["unit_id"])
+        by_kind.setdefault(f"{row['sha']}:{row['source']}", []).append(row["unit_id"])
     seed = ",".join(t["sha256"] for t in project.store.get_meta(META_TARGETS, []))
     chosen: set[str] = set()
     for kind, ids in sorted(by_kind.items()):
@@ -465,6 +495,28 @@ def run_pilot(project: Project, worker: Worker, run_id: str) -> dict:
     return result
 
 
+def _extra_work_note(project: Project) -> str:
+    """예상치에 들지 않은 일(표본 재검토, 교차 확인)의 크기를 알린다."""
+    flagged = project.store.scalar(
+        "SELECT COUNT(*) FROM units WHERE scope = ? AND json_extract(data, '$.kind') = ? "
+        "AND json_extract(data, '$.native.source_kind') = ? "
+        "AND (json_extract(data, '$.flags') LIKE ? OR json_extract(data, '$.flags') LIKE ?)",
+        [
+            Scope.IN_SCOPE,
+            UnitKind.NATIVE_FUNCTION,
+            SourceKind.PSEUDO,
+            f'%"{FLAG_WARNED}"%',
+            f'%"{FLAG_SWITCH_ON_TABLE}"%',
+        ],
+    )
+    ratio = project.config.review.recheck_ratio
+    return (
+        f"\n이 예상에 들지 않은 일: 표본 재검토(검토한 단위의 {ratio:.0%})와 교차 확인. 교차 "
+        f"확인은 부실 코드가 등록된 함수와, 디컴파일러의 경고가 붙었거나 switch의 표가 포인터 "
+        f"칸과 겹치는 함수 {flagged:,}개를 디스어셈블리와 함께 다시 본다."
+    )
+
+
 def _pilot_request(project: Project, result: dict) -> None:
     project.requests.create(
         type=RequestType.DECISION,
@@ -481,6 +533,7 @@ def _pilot_request(project: Project, result: dict) -> None:
             f"{project.config.worker.concurrency}개로 약 {result['estimated_hours']}시간, "
             f"발견 약 {result['estimated_findings']}건. "
             "줄 수에 비례한다고 보고 낸 값이며, 사용량 한도로 인한 대기는 넣지 않았다."
+            + _extra_work_note(project)
         ),
         todo=(
             f"본 검토를 시작하려면 `{OPTION_PROCEED}`을 고르고 검토를 다시 실행한다. "
@@ -499,21 +552,20 @@ def recheck_sample(project: Project) -> set[str]:
 
     단위마다 고정된 값(대상의 해시와 단위 ID에서 계산)이 표본 비율보다 작으면 고른다.
     같은 프로젝트에서는 항상 같은 표본이 나오고, 나중에 단위가 늘어도 이미 고른 단위는
-    그대로이다. 코드 종류마다 적어도 하나는 고른다.
+    그대로이다. 대상 바이너리와 원문 종류의 짝마다 적어도 하나는 고른다.
     """
     ratio = project.config.review.recheck_ratio
     if ratio <= 0:
         return set()
     seed = ",".join(t["sha256"] for t in project.store.get_meta(META_TARGETS, []))
     rows = project.store.query(
-        "SELECT unit_id, code_kind FROM units WHERE scope = ? AND review_state = ? "
-        "ORDER BY unit_id",
+        _STRATA + "WHERE scope = ? AND review_state = ? ORDER BY unit_id",
         [Scope.IN_SCOPE, ReviewState.REVIEWED],
     )
     by_kind: dict[str, list[tuple[float, str]]] = {}
     for row in rows:
         digest = hashlib.sha256(f"{seed}:recheck:{row['unit_id']}".encode()).hexdigest()
-        by_kind.setdefault(row["code_kind"], []).append(
+        by_kind.setdefault(f"{row['sha']}:{row['source']}", []).append(
             (int(digest[:8], 16) / 0xFFFFFFFF, row["unit_id"])
         )
     chosen: set[str] = set()
@@ -537,19 +589,18 @@ def _recheck_records(project: Project) -> dict[str, bool]:
 
 
 def miss_rates(project: Project, sample: set[str]) -> dict[str, dict]:
-    """REV-20: 코드 종류별 미탐률. 표본에 든 단위만 센다."""
+    """REV-20: 원문 종류별 미탐률. 표본에 든 단위만 센다."""
     records = _recheck_records(project)
     result: dict[str, dict] = {}
     if not sample:
         return result
     marks = ",".join("?" for _ in sample)
     rows = project.store.query(
-        f"SELECT unit_id, code_kind FROM units WHERE unit_id IN ({marks}) ORDER BY unit_id",
-        sorted(sample),
+        _STRATA + f"WHERE unit_id IN ({marks}) ORDER BY unit_id", sorted(sample)
     )
     for row in rows:
         entry = result.setdefault(
-            row["code_kind"], {"sampled": 0, "rechecked": 0, "missed": 0, "miss_rate": 0.0}
+            row["source"], {"sampled": 0, "rechecked": 0, "missed": 0, "miss_rate": 0.0}
         )
         entry["sampled"] += 1
         if row["unit_id"] in records:
@@ -603,7 +654,7 @@ def run_recheck(
     """검토가 끝난 단위의 표본을 독립된 세션으로 다시 검토해 미탐률을 잰다.
 
     재검토의 프롬프트에는 그 단위의 첫 검토 결과가 들어가지 않는다. 새로 나온 부실 코드는
-    등록한다. 미탐률이 기준을 넘는 코드 종류는 그 종류 전체를 다시 검토한다.
+    등록한다. 미탐률이 기준을 넘는 원문 종류는 그 종류 전체를 다시 검토한다.
     """
     store = project.store
     threshold = project.config.review.miss_rate_threshold
@@ -630,7 +681,7 @@ def run_recheck(
             marks = ",".join("?" for _ in over)
             rows = store.query(
                 f"SELECT unit_id FROM units WHERE scope = ? AND review_state = ? "
-                f"AND code_kind IN ({marks})",
+                f"AND COALESCE(json_extract(data, '$.native.source_kind'), '미상') IN ({marks})",
                 [Scope.IN_SCOPE, ReviewState.REVIEWED, *over],
             )
             _plan_recheck(project, {row["unit_id"] for row in rows})
@@ -644,6 +695,92 @@ def run_recheck(
         if finished:
             store.set_meta(stages.META_RECHECK_DONE, True)
             store.log_event("recheck_finished", {"sample_units": len(sample), "widened": widened})
+    return result
+
+
+# ---------------------------------------------------------------- 교차 확인 (REV-27, REV-28)
+
+
+def run_crosscheck(
+    project: Project, worker: Worker, run_id: str, should_stop: Callable[[], bool]
+) -> dict:
+    """의사코드에 기댄 판정을 디스어셈블리와 함께 다시 본다.
+
+    대상은 `crosscheck.select_targets`가 기계적으로 고른다. 재검토가 발견을 더하면 그 함수가
+    새 대상이 되므로, 남은 대상이 없을 때까지 계획과 처리를 되풀이한다. 끝내 실패한 작업의
+    발견은 `가릴 수 없음`으로 남긴다.
+    """
+    store = project.store
+    queue = project.queue
+    source = SourceCache(project.directory / EVIDENCE_DIR)
+    schema = worker_schema("worker_crosscheck_output")
+    checks: dict[str, object] = {}
+
+    def prepare(wu: WorkUnit) -> str:
+        return crosscheck.build_crosscheck_prompt(project, wu.payload, source)
+
+    def call(wu: WorkUnit, prompt: str):
+        return worker.call(prompt, schema)
+
+    def validate(wu: WorkUnit, result) -> Validation:
+        add_usage(project, result)
+        if not result.ok:
+            return failed_call(result)
+        check = crosscheck.validate_crosscheck(project, wu.payload, result.output, source)
+        checks[wu.id] = check
+        if not check.ok:
+            store.log_event("crosscheck_rejected", {"work_unit": wu.id, "error": check.error})
+            save_rejected(project, wu, result.output, check.error)
+        return Validation(check.ok, check.error)
+
+    def apply(wu: WorkUnit, result) -> None:
+        crosscheck.apply_crosscheck(
+            project,
+            wu,
+            checks.pop(wu.id),
+            source,
+            run_id=run_id,
+            session_id=result.session_id or "unknown",
+        )
+
+    def halted() -> bool:
+        return should_stop() or over_budget(project)
+
+    def settle() -> None:
+        # 앞선 실행이 정리하기 전에 끊겼어도 남지 않게, 돌리기 전과 뒤에 모두 정리한다.
+        for wu in queue.list(CROSS_STAGE, FAILED):
+            with store.transaction():
+                crosscheck.settle_failed(project, wu)
+            queue.retire(
+                wu.id, f"교차 확인 실패. `가릴 수 없음`으로 남김. 마지막 오류: {wu.last_error}"
+            )
+
+    for _ in range(MAX_PASSES):
+        settle()
+        crosscheck.plan_crosscheck(project)
+        if not queue.pending_rounds(CROSS_STAGE) or halted():
+            break
+        run_stage(
+            queue,
+            CROSS_STAGE,
+            worker=call,
+            validate=validate,
+            apply=apply,
+            concurrency=project.config.worker.concurrency,
+            should_stop=halted,
+            prepare=prepare,
+        )
+        settle()
+    remaining = crosscheck.pending_targets(project)
+    result = crosscheck.summary(project) | {
+        "status": "완료" if not remaining else "진행 중",
+        "remaining": remaining,
+    }
+    with store.transaction():
+        store.set_meta(META_CROSSCHECK, result)
+        store.set_meta(stages.META_CROSSCHECK_DONE, not remaining)
+        if not remaining:
+            store.log_event("crosscheck_finished", result)
     return result
 
 
@@ -730,8 +867,9 @@ def save_rejected(project: Project, wu: WorkUnit, output, error: str | None) -> 
         pass
 
 
-RESTART_STAGES = (STAGE, PILOT_STAGE, RECHECK_STAGE)
+RESTART_STAGES = (STAGE, PILOT_STAGE, RECHECK_STAGE, CROSS_STAGE)
 RESTART_REQUEST_KEYS = (PILOT_KEY, BUDGET_KEY, PREFLIGHT_KEY)
+RESTARTED_SUFFIX = ":되돌리기 전"
 FAILED_UNIT_KEY = "review-failed:"
 
 
@@ -758,8 +896,9 @@ def restart_review(project: Project) -> dict[str, int]:
 
     검토 범위나 설정을 바꾼 뒤에 시험 실행부터 다시 하려고 쓴다. 시험 실행의 표본은 한 번
     정해지면 범위가 바뀌어도 그대로이기 때문이다. 검토 기록, 이 단계의 발견, 작업 단위, 시험
-    실행과 표본 재검토의 결과를 지우고 모든 단위를 미검토로 돌린다. 반복 실패로 검토 불가가
-    된 단위도 검토 대상으로 돌아온다. 추출 결과, 사용자가 면제한 단위, 누적 사용량은 그대로 둔다.
+    실행과 표본 재검토와 교차 확인의 결과를 지우고 모든 단위를 미검토로 돌린다. 반복 실패로
+    검토 불가가 된 단위도 검토 대상으로 돌아온다. 추출 결과, 사용자가 면제한 단위, 누적
+    사용량은 그대로 둔다.
     취약점 키우기로 넘어간 뒤에는 쓸 수 없다. 체인이 이 단계의 발견에 기대고 있기 때문이다.
     """
     store = project.store
@@ -792,9 +931,18 @@ def restart_review(project: Project) -> dict[str, int]:
         for key, request_id in sorted(project.requests.pending_keys().items()):
             if key in RESTART_REQUEST_KEYS or key.startswith(FAILED_UNIT_KEY):
                 project.requests.withdraw(request_id)
-        for key in (META_PILOT, META_PILOT_USAGE, META_RECHECK):
+        # 시험 실행에 이미 한 응답은 지난 판의 것이다. 이력에는 남기되 다시 쓰이지 않게 열쇠를
+        # 바꾼다. 그대로 두면 시험 실행과 예상치의 확인 없이 본 검토로 넘어간다 (REV-25).
+        store.execute(
+            "UPDATE requests SET dedupe_key = dedupe_key || ? "
+            "WHERE dedupe_key = ? AND state = 'responded'",
+            [RESTARTED_SUFFIX, PILOT_KEY],
+        )
+        for key in (META_PILOT, META_PILOT_USAGE, META_RECHECK, META_CROSSCHECK):
             store.execute("DELETE FROM meta WHERE key = ?", [key])
+        store.execute("DELETE FROM meta WHERE key = ?", [crosscheck.META_PARTIAL])
         store.set_meta(stages.META_RECHECK_DONE, False)
+        store.set_meta(stages.META_CROSSCHECK_DONE, False)
         counts["restored_units"] = len(failed)
         store.log_event("review_restarted", counts)
     return counts
@@ -837,6 +985,10 @@ def run_review(
     store = project.store
     summary = ReviewSummary()
     snapshot = stages.read_snapshot(store)
+    if snapshot.stage is stages.Stage.S1:
+        # 확인을 먼저 해 두고 요청을 나중에 푼 경우, G1이 열려 있어도 단계는 S1에 머문다.
+        stages.try_advance(store)
+        snapshot = stages.read_snapshot(store)
     summary.stage = snapshot.stage
     if snapshot.stage is stages.Stage.S1:
         gate = stages.gate_g1(snapshot)
@@ -911,9 +1063,13 @@ def run_review(
     idle = not project.queue.pending_rounds(STAGE) and not should_stop()
     if idle and not over_budget(project):
         snapshot = stages.read_snapshot(store)
-        if stages.coverage(snapshot).complete and not snapshot.recheck_done:
-            summary.recheck = run_recheck(project, worker, run_id, should_stop)
-            # 재검토에서 새로 등록된 발견도 이번 실행의 발견으로 센다.
+        if stages.coverage(snapshot).complete:
+            if not snapshot.recheck_done:
+                summary.recheck = run_recheck(project, worker, run_id, should_stop)
+            # 교차 확인은 재검토가 더한 발견까지 보아야 하므로 재검토 뒤에 한다 (REV-27).
+            if stages.read_snapshot(store).recheck_done:
+                summary.crosscheck = run_crosscheck(project, worker, run_id, should_stop)
+            # 재검토와 교차 확인에서 새로 등록된 발견도 이번 실행의 발견으로 센다.
             summary.findings = (
                 store.scalar(
                     "SELECT COUNT(*) FROM findings WHERE status = ?", [FindingStatus.REGISTERED]
@@ -932,4 +1088,9 @@ def run_review(
     elif project.queue.pending_rounds(STAGE):
         summary.status = "일시 정지"
     summary.stage = stages.try_advance(store)
+    if summary.status == "완료" and summary.stage is stages.Stage.S2:
+        # 검토는 돌았으나 게이트가 열리지 않았다(재검토나 교차 확인이 남았거나, 요청이 대기 중이다).
+        gate = stages.gate_g2(stages.read_snapshot(store))
+        summary.status = "진행 중"
+        summary.message = "코드 검토가 끝나지 않았다: " + "; ".join(gate.reasons)
     return summary

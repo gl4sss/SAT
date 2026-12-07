@@ -148,14 +148,14 @@ def test_pause_stops_new_work_and_resume_continues(project):
     assert first.stage == Stage.S3 and first.steps[-1][1] == "일시 정지"
     assert events(project, "run_stopped")[-1]["reason"] == REASON_PAUSED
     done_before = worker.count
-    assert 1 <= done_before < 4
+    assert 1 <= done_before < 3
 
     with run_guard(project, "resume", awake=False, monitor=quiet_monitor()) as guard:
         second = resume(project, worker, should_stop=guard.should_stop)
     # 남은 단계를 끝까지 이어서 한다. 끝난 작업 단위는 다시 하지 않는다.
     assert second.stage == Stage.DONE
     assert [step[0] for step in second.steps] == ["S3", "S4"]
-    assert worker.count == 6  # 묶음 셋, 확대 하나, 보고서 둘
+    assert worker.count == 5  # 묶음 둘, 확대 하나, 보고서 둘
     assert len(project.store.list_chains()) == 1
 
 
@@ -178,18 +178,18 @@ def test_resume_waits_in_the_first_stage_until_the_user_confirms(tmp_path):
 
 def test_changed_target_or_artifact_blocks_the_resume(project):
     """OPS-08."""
-    target = project.directory / "input" / "app.apk"
+    target = project.directory / "input" / "libdemo.so"
     target.parent.mkdir(exist_ok=True)
     target.write_bytes(b"original")
     import hashlib
 
     project.store.set_meta(
         "targets",
-        [{"name": "app.apk", "sha256": hashlib.sha256(b"original").hexdigest(), "size": 8}],
+        [{"name": "libdemo.so", "sha256": hashlib.sha256(b"original").hexdigest(), "size": 8}],
     )
-    artifact = project.directory / "evidence" / esc.path_of("Main")
+    artifact = project.directory / "evidence" / esc.path_of("recv")
     project.store.record_artifact(
-        esc.path_of("Main"), hashlib.sha256(artifact.read_bytes()).hexdigest(), "jadx", "1"
+        esc.path_of("recv"), hashlib.sha256(artifact.read_bytes()).hexdigest(), "ida", "1"
     )
     assert check_targets(project) == [] and check_artifacts(project) == []
     assert pre_resume_check(project, Stage.S3).ok
@@ -198,7 +198,7 @@ def test_changed_target_or_artifact_blocks_the_resume(project):
     artifact.write_text("changed", encoding="utf-8")
     check = pre_resume_check(project, Stage.S3)
     assert not check.ok and len(check.blockers) == 2
-    assert "대상 파일이 등록할 때와 다르다: app.apk" in check.blockers[0]
+    assert "대상 파일이 등록할 때와 다르다: libdemo.so" in check.blockers[0]
     assert "내용이 바뀐 추출 산출물이 1개" in check.blockers[1]
     worker = Both(project)
     outcome = resume(project, worker)
@@ -305,14 +305,14 @@ def test_hosts_are_read_from_the_target_without_contacting_them(project):
     assert hosts_in_text('"content://settings" "file:///sdcard" "a://b"') == []
     result = extract_hosts(project)
     assert [entry["host"] for entry in result["hosts"]] == ["a.example"]
-    assert result["hosts"][0]["example"].endswith("WebHost.java:5")
+    assert result["hosts"][0]["example"].endswith("packet.c:13")
     assert (project.directory / "evidence" / HOSTS_JSON).is_file()
 
 
 def test_contact_with_a_host_of_the_target_is_reported(project, tmp_path):
     """AC-10: 대상에서 뽑은 서버 주소 목록과 실제 통신 대상을 대조한다."""
-    path = project.directory / "evidence" / esc.path_of("Sync")
-    path.write_text(esc.FILES["Sync"] + '// "http://203.0.113.9/api"\n', encoding="utf-8")
+    path = project.directory / "evidence" / esc.path_of("jni")
+    path.write_text(esc.FILES["jni"] + '// "http://203.0.113.9/api"\n', encoding="utf-8")
     clean = netcheck(project)
     assert clean["app_hosts"] == 2 and clean["violations"] == []
 
@@ -346,19 +346,23 @@ def test_contact_with_a_host_of_the_target_is_reported(project, tmp_path):
 # ---------------------------------------------------------------- 평가 (T6-04)
 
 ANSWERS = {
-    "app": "학습용 앱",
+    "app": "학습용 라이브러리",
     "answers": [
         {
             "id": "A1",
-            "title": "WebView가 접두사만 보고 주소를 연다",
-            "locations": [{"path": "a/WebHost.java", "line_start": 4, "line_end": 7}],
+            "title": "더한 크기가 16비트로 잘린 채 할당된다",
+            "locations": [{"path": "pseudo/packet.c", "line_start": 10, "line_end": 12}],
         },
         {
             "id": "A2",
-            "title": "쓰이지 않는 메서드가 입력을 받는다",
-            "locations": [{"symbol": "a.Orphan.x"}],
+            "title": "쓰이지 않는 함수가 받은 경로에 쓴다",
+            "locations": [{"symbol": "debug_dump"}],
         },
-        {"id": "A3", "title": "저장소 접근 제어가 없다", "locations": [{"path": "a/Storage.java"}]},
+        {
+            "id": "A3",
+            "title": "저장한 값을 검사하지 않는다",
+            "locations": [{"path": "pseudo/storage.c"}],
+        },
     ],
 }
 
@@ -378,8 +382,8 @@ def test_answers_are_sorted_into_chained_recorded_and_missed(project, tmp_path):
         ("A2", "부실 코드로만 기록"),
         ("A3", "놓침"),
     ]
-    assert result.results[0].matched_ids == [project.ids["host"]]
-    # 정답 어느 항목에도 맞지 않는 부실 코드: 링크, 브리지, 공용 코드.
+    assert result.results[0].matched_ids == [project.ids["alloc"]]
+    # 정답 어느 항목에도 맞지 않는 부실 코드: 머리, 복사, 공용 코드.
     assert result.extra_findings == 3
     # EVL-04: 모델, 프롬프트 판본, 설정을 함께 남긴다.
     assert result.model == "gpt-6-sol" and result.prompt_versions["S3"].startswith("escalate-")
@@ -432,7 +436,7 @@ def test_commands_for_pause_evaluation_and_network_check(tmp_path):
     assert scored.exit_code == 0 and "[A3] 놓침" in scored.output
     assert "정답에 없는 부실 코드: 3건" in scored.output
     listed = runner.invoke(app, ["evaluations", "demo", "--root", str(root)])
-    assert "[A1] WebView가 접두사만 보고 주소를 연다: (1) 부실 코드로만 기록" in listed.output
+    assert "[A1] 더한 크기가 16비트로 잘린 채 할당된다: (1) 부실 코드로만 기록" in listed.output
     checked = runner.invoke(app, ["netcheck", "demo", "--root", str(root)])
     assert checked.exit_code == 0 and "대상에서 뽑은 서버 주소: 1개" in checked.output
     assert "발견되지 않았다" in checked.output
@@ -556,7 +560,7 @@ def test_digging_a_chain_of_a_finished_project_rewrites_its_report(project):
             return likely(info, default)
         default["chains"] = [
             esc.chain_draft(
-                [ids["link"], ids["host"], ids["bridge"]],
+                [ids["header"], ids["alloc"], ids["copy"]],
                 replaces=info["chain_id"],
                 likelihood="확정(정적)",
                 repro_draft=rep.REPRO,

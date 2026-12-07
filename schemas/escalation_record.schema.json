@@ -158,6 +158,13 @@
       "title": "Changed",
       "type": "boolean"
     },
+    "dropped_fields": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Dropped Fields",
+      "type": "array"
+    },
     "finding_ids": {
       "items": {
         "type": "string"

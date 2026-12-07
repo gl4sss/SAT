@@ -34,10 +34,10 @@ def make_project(root, config: str = ""):
     confirmed = {"likelihood": "확정(정적)", "repro_draft": rep.REPRO}
 
     def respond(info, default):
-        if info["kind"] == KIND_BUNDLE and ids["link"] in info["assess"]:
+        if info["kind"] == KIND_BUNDLE and ids["header"] in info["assess"]:
             default["chains"] = [
-                esc.chain_draft([ids["link"], ids["host"], ids["bridge"]], **confirmed),
-                esc.chain_draft([ids["link"], ids["host"], ids["shared"]], **confirmed),
+                esc.chain_draft([ids["header"], ids["alloc"], ids["copy"]], **confirmed),
+                esc.chain_draft([ids["header"], ids["alloc"], ids["shared"]], **confirmed),
             ]
         if info["kind"] == KIND_BUNDLE and ids["orphan"] in info["assess"]:
             default["chains"] = [esc.chain_draft([ids["orphan"]], **confirmed)]
@@ -87,7 +87,7 @@ def test_group_prompt_carries_the_chains_and_the_rule(project):
     assert "취약점 단위로 묶는다" in prompt and "체인 3건이다" in prompt
     for chain_id in (FIRST, SECOND, APART):
         assert f"### {chain_id} |" in prompt
-    assert project.ids["bridge"] in prompt and "Bridge.java" in prompt
+    assert project.ids["copy"] in prompt and "body.c" in prompt
     assert "고리를 하나도 함께 쓰지 않는 체인은 같은 묶음에 넣지 않는다" in prompt
     assert "앞서 낸 결과가 불합격한 사유" in prompt and "체인을 두 번 적었다" in prompt
 

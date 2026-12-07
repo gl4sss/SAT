@@ -7,26 +7,48 @@ import struct
 from sat.models.records import (
     CodeKind,
     Location,
+    NativeLocation,
     Origin,
     PrimitiveSide,
     ReviewUnit,
+    SourceKind,
     UnitKind,
     sha256_text,
 )
 from sat.orchestrator.queue import WorkUnit
 
+LIBRARY = "lib/libdemo.so"
+SHA = "ab" * 32
+
+
+def make_native(n: int = 1, size: int = 0x40, **overrides) -> NativeLocation:
+    fields = dict(
+        library=LIBRARY,
+        virtual_address=0x1000 * n,
+        file_offset=0x1000 * n,
+        binary_sha256=SHA,
+        size=size,
+        asm_path=f"extracted/native/demo/asm/part-{n:04d}.s",
+        asm_line_start=1,
+        asm_line_end=8,
+        source_kind=SourceKind.PSEUDO,
+    )
+    fields.update(overrides)
+    return NativeLocation(**fields)
+
 
 def make_unit(n: int, lines: int = 10, **overrides) -> ReviewUnit:
     fields = dict(
         id=f"U-{n:06d}",
-        kind=UnitKind.METHOD,
-        code_kind=CodeKind.JAVA,
-        bundle_path=f"extracted/src/a/A{n}.java",
+        kind=UnitKind.NATIVE_FUNCTION,
+        code_kind=CodeKind.NATIVE,
+        bundle_path=f"extracted/native/demo/pseudo/part-{n:04d}.c",
         line_start=1,
         line_end=lines,
-        symbol=f"La/A{n};->run()V",
-        container_path="classes.dex",
+        symbol=f"sub_{0x1000 * n:X}",
+        container_path=LIBRARY,
         line_count=lines,
+        native=make_native(n),
     )
     fields.update(overrides)
     return ReviewUnit(**fields)
@@ -34,13 +56,14 @@ def make_unit(n: int, lines: int = 10, **overrides) -> ReviewUnit:
 
 def make_location(snippet: str = "return input;", **overrides) -> Location:
     fields = dict(
-        bundle_path="extracted/src/a/A1.java",
+        bundle_path="extracted/native/demo/pseudo/part-0001.c",
         line_start=3,
         line_end=3,
-        symbol="La/A1;->run()V",
-        container_path="classes.dex",
+        symbol="sub_1000",
+        container_path=LIBRARY,
         snippet=snippet,
         snippet_sha256=sha256_text(snippet),
+        native=make_native(1),
     )
     fields.update(overrides)
     return Location(**fields)
@@ -50,12 +73,12 @@ def finding_fields(**overrides) -> dict:
     fields = dict(
         id="F-000001",
         kind="부실 코드",
-        category="입력 검증",
+        category="길이 검사 누락",
         location=[make_location()],
-        rationale="외부 입력을 검증 없이 돌려준다.",
-        precondition=PrimitiveSide(tag="기타", text="딥링크 파라미터를 통제한다"),
-        capability=PrimitiveSide(tag="임의의 URL을 WebView에 로드한다", text="임의 URL 로드"),
-        verified=["입력이 그대로 반환됨"],
+        rationale="외부 입력의 길이를 검사하지 않고 복사한다.",
+        precondition=PrimitiveSide(tag="길이나 개수를 통제한다", text="머리의 길이 필드를 정한다"),
+        capability=PrimitiveSide(tag="범위를 벗어나 쓴다", text="버퍼의 끝을 넘어 쓴다"),
+        verified=["길이를 검사하는 코드가 없음"],
         unverified=[],
         origin=Origin(stage="S2", run_id="run-1"),
     )

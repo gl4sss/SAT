@@ -72,38 +72,137 @@ class Impact(StrEnum):
 
 
 class ChainStatus(StrEnum):
+    """요구 명세서 6.3절. 오케스트레이터가 정한다 (ESC-26)."""
+
     ESTABLISHED = "성립"
+    CONDITIONAL = "조건부"
+    TRUSTED_PREMISE = "신뢰 주체 전제"
     NOT_ESTABLISHED = "미성립"
     NEEDS_REEVALUATION = "재평가 필요"
 
 
 class AttackerModel(StrEnum):
-    """ESC-06."""
+    """SRF-03의 공격자 전제."""
 
-    LOCAL_APP = "같은 기기의 악성 앱"
-    REMOTE = "원격 서버·콘텐츠 제공자"
+    REMOTE_INPUT = "원격 입력 제공자"
+    ADJACENT = "인접 네트워크의 기기"
     MITM = "네트워크 중간자"
+    LOCAL_PROCESS = "같은 기기의 낮은 권한 프로세스"
+    APP_LAYER = "앱 계층에서 값을 넘기는 쪽"
     PHYSICAL = "물리 접근"
-    USER_OPENS = "악성 링크·파일을 여는 사용자"
+    UNPRIVILEGED_USERSPACE = "권한 없는 사용자 공간 프로세스"
+    DEVICE_ACCESS = "장치 접근 권한을 가진 프로세스"
+    PERIPHERAL = "연결된 주변 장치"
+
+
+class AttackerStanding(StrEnum):
+    """요구 명세서 6.4절. 오케스트레이터가 정한다 (SRF-17)."""
+
+    REPORTABLE = "보고할 만한 공격자"
+    OTHER = "그 밖의 공격자"
+
+
+class Controller(StrEnum):
+    """SRF-05: 체인의 출발 값을 정하는 쪽."""
+
+    OUTSIDER = "외부인"
+    TRUSTED = "신뢰 주체"
+    UNKNOWN = "미상"
+
+
+class AssumptionKind(StrEnum):
+    """SRF-07: 호출자 가정의 종류."""
+
+    UNCONFIRMED_CONTROL = "통제 미확인"
+    CONTRACT_VIOLATION = "계약 위반"
+
+
+class ResolutionKind(StrEnum):
+    """SRF-08: 호출자 가정을 푼 근거의 종류."""
+
+    GIVEN_PREMISE = "주어진 전제"
+    CONFIRMED_CALLER = "확인된 호출자"
+
+
+class PolicyScope(StrEnum):
+    """SRF-14: 제보 범위 문서에 견준 판정."""
+
+    IN = "범위 안"
+    OUT = "범위 밖"
+    UNKNOWN = "불명"
+
+
+class Tier(StrEnum):
+    """부록 B.4: 분류의 갈래. 오케스트레이터가 분류에서 정한다 (REV-31)."""
+
+    DIRECT = "직접 치명"
+    ASSIST = "조력"
+    OTHER = "그 밖"
+
+
+class FlowTarget(StrEnum):
+    """REV-31: `조력` 갈래의 값이나 상태가 흘러가는 곳."""
+
+    LENGTH = "길이"
+    INDEX = "인덱스"
+    POINTER = "포인터"
+    ALLOC_SIZE = "할당 크기"
+    FREE_TIMING = "해제 시점"
+    COMMAND = "명령 문자열"
+    PATH = "경로"
+    AUTH = "인증·권한 판단"
+    SECRET = "비밀값"
+    UNKNOWN = "미상"
+
+
+class InputKind(StrEnum):
+    """REV-30: 전제가 기대는 값의 출처."""
+
+    ARGUMENT = "인자"
+    ARGUMENT_MEMORY = "인자가 가리키는 메모리"
+    GLOBAL = "전역 변수"
+    EXTERNAL_READ = "읽어 들인 외부 데이터"
+    RETURN_VALUE = "다른 함수의 반환값"
+    UNKNOWN = "미상"
+
+
+class CrossResult(StrEnum):
+    """REV-27: 교차 확인의 결과."""
+
+    MATCH = "일치"
+    MISMATCH = "어긋남"
+    UNDECIDED = "가릴 수 없음"
+
+
+class MemoryRegion(StrEnum):
+    """ESC-27: 오염되는 대상의 종류."""
+
+    STACK = "스택"
+    HEAP = "힙"
+    GLOBAL = "전역"
+    UNKNOWN = "미상"
 
 
 class CodeKind(StrEnum):
-    JAVA = "Java 수준 소스"
-    SMALI = "저수준 표현"
-    NATIVE = "네이티브 의사코드"
-    MANAGED = "관리 코드"
-    SCRIPT = "스크립트"
-    CONFIG = "설정 파일"
+    """검토 단위가 든 코드의 종류. SAT의 대상은 네이티브 바이너리뿐이다."""
+
+    NATIVE = "네이티브 코드"
 
 
 class UnitKind(StrEnum):
-    """COV-01."""
+    """COV-01: 검토 단위는 함수와 데이터 단위이다."""
 
-    METHOD = "메서드"
-    CLASS_MEMBERS = "필드·초기화 블록"
-    NATIVE_FUNCTION = "네이티브 함수"
-    SCRIPT_BLOCK = "스크립트 함수·블록"
-    CONFIG_FILE = "설정 파일"
+    NATIVE_FUNCTION = "함수"
+    # EXT-07: 함수 포인터를 담은 전역 표와 초기화·종료 배열.
+    DATA = "데이터 단위"
+
+
+class SourceKind(StrEnum):
+    """네이티브 검토 단위의 원문이 무엇인지 (부록 A.3)."""
+
+    PSEUDO = "의사코드"
+    ASM_FALLBACK = "디스어셈블리 대체"
+    DATA = "데이터"
 
 
 class Scope(StrEnum):
@@ -118,13 +217,15 @@ class Scope(StrEnum):
 class ExclusionReason(StrEnum):
     """COV-06: 분모에서 제외되는 범주는 이것뿐이다."""
 
-    THIRD_PARTY = "서드파티"
-    BOILERPLATE = "보일러플레이트 생성 코드"
+    OPEN_SOURCE = "식별된 오픈소스"
+    RUNTIME = "런타임 코드"
+    THUNK = "연결용 함수"
+    DUPLICATE = "중복"
     ABI_DUPLICATE = "ABI 중복"
     UNOBTAINED = "미확보"
     EXEMPTED = "검토 불가(면제 승인됨)"
-    # 사용자가 설정으로 검토 대상에서 뺀 코드 종류. 읽지 않은 코드이므로 보고서의 한계에 남는다.
-    NOT_SELECTED = "검토하지 않기로 한 코드 종류"
+    # SCP-14: 사용자가 설정으로 좁힌 범위 밖의 단위. 읽지 않은 코드이므로 보고서의 한계에 남는다.
+    NOT_SELECTED = "검토하지 않기로 한 범위"
 
 
 class ReviewState(StrEnum):
@@ -153,11 +254,20 @@ class EvalOutcome(StrEnum):
     MISSED = "놓침"
 
 
+# 검토 단위의 표시. 추출기가 내보내기 기록에서 읽어 붙인다.
+FLAG_THUNK = "thunk"  # 다른 함수로 건너뛰기만 하는 연결용 함수
+FLAG_LIBRARY = "library"  # 디컴파일러가 라이브러리 함수로 표시함
+FLAG_WARNED = "warned"  # 디컴파일러의 경고가 붙음 (EXT-23)
+FLAG_SWITCH_ON_TABLE = "switch-on-table"  # switch의 표가 포인터 칸의 무리와 겹침
+FLAG_AUTO_NAME = "auto-name"  # 이름이 지워져 디컴파일러가 지은 이름임
+UNIT_FLAGS = (FLAG_THUNK, FLAG_LIBRARY, FLAG_WARNED, FLAG_SWITCH_ON_TABLE, FLAG_AUTO_NAME)
+
 FINDING_ID = r"^F-\d{6}$"
 CHAIN_ID = r"^C-\d{6}$"
 UNIT_ID = r"^U-\d{6,}$"
 REQUEST_ID = r"^R-\d{6}$"
 BINARY_ID = r"^B-\d{6}$"
+SHA256_HEX = r"^[0-9a-f]{64}$"
 
 
 # ---------------------------------------------------------------- A.4 대상 바이너리
@@ -203,21 +313,94 @@ class Binary(Record):
     module_info: dict[str, list[str]] = Field(default_factory=dict)
     # ELF를 읽다가 막힌 곳. 비어 있지 않으면 위의 값 가운데 일부가 빠져 있을 수 있다.
     problems: list[str] = Field(default_factory=list)
+    # 아래는 추출이 끝난 뒤 바이너리 지도가 채운다 (EXT-17, EXT-22, EXT-25).
+    extractor: str | None = None
+    functions: int | None = Field(default=None, ge=0)
+    unit_counts: dict[str, int] = Field(default_factory=dict)
+    exec_bytes: int | None = Field(default=None, ge=0)
+    code_outside_functions: int | None = Field(default=None, ge=0)
+    language: str | None = None
+    # 정적으로 확인하지 못한 것 (SRF-01: 실행 중에 만드는 등록 표 따위).
+    static_unknowns: list[str] = Field(default_factory=list)
 
     _relative = field_validator("container_path")(check_relative_path)
+
+
+class EntryCandidate(Record):
+    """진입점 후보 하나 (SRF-01, 부록 A.4). 보조 인덱스이며 검토 범위를 줄이지 않는다."""
+
+    binary_id: str = Field(pattern=BINARY_ID)
+    unit_id: str = Field(pattern=UNIT_ID)
+    symbol: str = Field(min_length=1)
+    # 종류는 여럿일 수 있다. 무리는 그 가운데 앞선 것으로 정한다.
+    kinds: list[str] = Field(min_length=1)
+    group: str = Field(min_length=1)
+    routes: list[str] = Field(default_factory=list)
+    evidence: list[str] = Field(min_length=1)
+
+
+class Component(Record):
+    """대상 바이너리 안의 구성요소, 또는 통째로 식별된 라이브러리 (SCP-01, SCP-16, 부록 A.4)."""
+
+    binary_id: str = Field(pattern=BINARY_ID)
+    # 대응표의 식별자이다. 자유 문자열로 적으면 알려진 취약점 조회가 조용히 빈다.
+    name: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+    version: str | None = None
+    version_evidence: str | None = None
+    whole_binary: bool = False
+    evidence: list[str] = Field(min_length=1)
+    functions: int = Field(ge=0)
+    # `조회만`, `전수 검토`. 사용자가 정하기 전에는 비어 있고 검토 대상에 남는다 (SCP-02).
+    treatment: str | None = None
+    approved: bool = False
+    # SCP-10: 알려진 취약점 조회의 상태와 그 설명.
+    vuln_lookup: str = "조회하지 않음"
+    vuln_lookup_detail: str | None = None
 
 
 # ---------------------------------------------------------------- A.3 위치
 
 
 class NativeLocation(Record):
-    """EVD-03."""
+    """EVD-03, 부록 A.3.
+
+    `library` 뒤의 셋은 AAA에서 온 것이다. 그 아래는 SAT의 추출기가 채운다. 추출기가 만든
+    단위에는 모두 있어야 한다(`UnitDraft`가 강제한다). 앞서 만든 레코드를 읽을 수 있도록
+    여기서는 없어도 받는다.
+    """
 
     library: str = Field(min_length=1)
     virtual_address: int = Field(ge=0)
     file_offset: int = Field(ge=0)
+    binary_sha256: str | None = Field(default=None, pattern=SHA256_HEX)
+    size: int | None = Field(default=None, ge=0)
+    # 재배치 가능 오브젝트에서는 가상 주소가 정해지지 않았으므로 이것이 위치이다.
+    section: str | None = None
+    section_offset: int | None = Field(default=None, ge=0)
+    # ARM32의 명령 모드 (`arm`, `thumb`). 그 밖에는 비운다 (EXT-05).
+    mode: str | None = None
+    # 그 함수의 디스어셈블리가 있는 파일과 줄 범위 (EXT-18). 데이터 단위에는 없다.
+    asm_path: str | None = None
+    asm_line_start: int | None = Field(default=None, ge=1)
+    asm_line_end: int | None = Field(default=None, ge=1)
+    source_kind: SourceKind | None = None
 
     _relative = field_validator("library")(check_relative_path)
+
+    @field_validator("asm_path")
+    @classmethod
+    def _asm_relative(cls, value: str | None) -> str | None:
+        return None if value is None else check_relative_path(value)
+
+    @property
+    def complete(self) -> bool:
+        """부록 A.3이 요구하는 것이 다 있는지."""
+        if self.binary_sha256 is None or self.size is None or self.source_kind is None:
+            return False
+        if self.source_kind is SourceKind.DATA:
+            return True
+        return None not in (self.asm_path, self.asm_line_start, self.asm_line_end)
 
 
 class Location(Record):
@@ -254,6 +437,44 @@ class PrimitiveSide(Record):
     text: str = Field(min_length=1)
 
 
+class FlowsTo(Record):
+    """REV-31: `조력` 갈래의 발견이 닿는 곳과 그렇게 본 근거."""
+
+    target: FlowTarget
+    basis: str = Field(min_length=1)
+
+
+class InputSource(Record):
+    """REV-30: 전제가 기대는 값 하나의 출처.
+
+    `index`는 인자의 번호(1부터)이고 `인자`, `인자가 가리키는 메모리`에 적는다. `name`은 전역
+    변수의 이름이거나, 값을 돌려준 함수 또는 외부 데이터를 읽어 들인 함수의 이름이다.
+    """
+
+    kind: InputKind
+    index: int | None = Field(default=None, ge=1)
+    name: str | None = None
+    note: str | None = None
+
+    @model_validator(mode="after")
+    def _shape(self) -> InputSource:
+        if self.kind in (InputKind.ARGUMENT, InputKind.ARGUMENT_MEMORY) and self.index is None:
+            raise ValueError(
+                "인자에서 오는 값에는 인자의 번호(index, 1부터)를 적어야 한다 (REV-30)"
+            )
+        return self
+
+
+class CrossCheck(Record):
+    """REV-27: 발견 하나를 디스어셈블리로 교차 확인한 결과."""
+
+    result: CrossResult
+    # 근거가 된 명령의 주소. `가릴 수 없음`이면 없을 수 있다.
+    address: int | None = Field(default=None, ge=0)
+    reason: str = Field(min_length=1)
+    work_unit_id: str = Field(min_length=1)
+
+
 class KnownVuln(Record):
     """SCP-11."""
 
@@ -261,6 +482,12 @@ class KnownVuln(Record):
     version: str = Field(min_length=1)
     vuln_id: str = Field(min_length=1)
     version_evidence: str = Field(min_length=1)
+    # 어느 대상 바이너리의 어느 구성요소인지, 어느 저장소 주소로 조회했는지.
+    binary_id: str | None = None
+    component: str | None = None
+    repo: str | None = None
+    # 수정이 들어갔는지를 원문으로 확인했는가 (ESC-27). 버전 표기만으로 대조한 것은 false이다.
+    patch_checked: bool = False
 
 
 class Origin(Record):
@@ -283,6 +510,14 @@ class Finding(Record):
     constraints: str | None = None
     trust_assumption: str | None = None
     known_vuln: KnownVuln | None = None
+    # 부록 A.1: 부실 코드의 갈래. 오케스트레이터가 분류에서 정한다 (REV-31).
+    tier: Tier | None = None
+    flows_to: FlowsTo | None = None
+    # REV-30: 전제가 기대는 값의 출처.
+    inputs: list[InputSource] = Field(default_factory=list)
+    # 진입점의 종류 (SRF-01의 경로나 종류).
+    entry_kind: str | None = None
+    cross_check: CrossCheck | None = None
     verified: list[str]
     unverified: list[str]
     related_ids: list[str] = Field(default_factory=list)
@@ -335,6 +570,19 @@ class SourceRef(Record):
         return self
 
 
+class AddressRange(Record):
+    """EVD-10: 디스어셈블리로 확인한 명령 주소의 범위. 끝은 포함한다."""
+
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> AddressRange:
+        if self.end < self.start:
+            raise ValueError("end는 start보다 작을 수 없다")
+        return self
+
+
 class ChainLink(Record):
     finding_id: str = Field(pattern=FINDING_ID)
     satisfies: str = Field(min_length=1)
@@ -342,6 +590,67 @@ class ChainLink(Record):
     verified: bool
     # 발견의 위치 밖에서 확인한 근거. 알려진 취약점을 확인된 고리로 쓸 때 필수이다 (ESC-16).
     evidence: SourceRef | None = None
+    # 메모리 오염을 다루는 고리에서 디스어셈블리로 확인한 주소의 범위 (ESC-05, EVD-10).
+    asm_range: AddressRange | None = None
+
+
+class ControllerClaim(Record):
+    """SRF-05: 출발 값을 정하는 쪽과 그렇게 본 근거."""
+
+    who: Controller
+    basis: str = Field(min_length=1)
+
+
+class CallerAssumption(Record):
+    """SRF-07, SRF-08: 호출자 가정 하나."""
+
+    kind: AssumptionKind
+    function: str = Field(min_length=1)
+    # 값의 자리. `인자 2`, `인자 1이 가리키는 메모리`처럼 적는다.
+    position: str = Field(min_length=1)
+    # 가정한 통제의 범위.
+    extent: str = Field(min_length=1)
+    resolved: bool = False
+    resolution: ResolutionKind | None = None
+    # 확인된 호출자로 풀었을 때의 근거 위치 (증적 묶음 안).
+    resolution_evidence: SourceRef | None = None
+    resolution_note: str | None = None
+
+
+class Mitigation(Record):
+    """ESC-25: 관련 보호 기법 하나와 그것이 고리에 미치는 영향."""
+
+    name: str = Field(min_length=1)
+    state: str = Field(min_length=1)
+    effect: str = Field(min_length=1)
+
+
+class MemoryNote(Record):
+    """ESC-27: 메모리 오염을 다루는 체인의 기록."""
+
+    region: MemoryRegion
+    # 공격자가 정할 수 있는 범위 (위치, 길이, 값).
+    control: str = Field(min_length=1)
+    # 오염이 닿는 곳에 무엇이 있는지를 확인했는가와 그 내용.
+    reach_checked: bool
+    reach: str = Field(min_length=1)
+
+
+class PolicyRef(Record):
+    """범위 문서 안의 한 구간."""
+
+    path: str = Field(min_length=1)
+    line_start: int = Field(ge=1)
+    line_end: int = Field(ge=1)
+
+
+class PolicyVerdict(Record):
+    """SRF-14: 체인의 범위 판정."""
+
+    scope: PolicyScope
+    # `범위 안`, `범위 밖`에는 근거가 된 문서의 위치를, `불명`에는 사유를 적는다.
+    ref: PolicyRef | None = None
+    reason: str = Field(min_length=1)
 
 
 class EscalationAttempt(Record):
@@ -374,9 +683,20 @@ class Chain(Record):
     id: str = Field(pattern=CHAIN_ID)
     hypothesis: str = Field(min_length=1)
     attacker_model: list[AttackerModel] = Field(min_length=1)
-    # 출발점이 되는 값이 앱에 들어오는 외부 경로. 외부 경로가 아니면 빈 목록이다. 이 항목을
-    # 적기 전에 만든 체인은 None이다.
+    # 출발 값이 대상 바이너리로 들어오는 경로 (SRF-11). 신뢰 주체만이 값을 정하면 빈 목록이다.
     entry_surfaces: list[EntrySurface] | None = None
+    # 부록 A.2. 워커가 적는다.
+    controller: ControllerClaim | None = None
+    caller_assumptions: list[CallerAssumption] = Field(default_factory=list)
+    attack_scenario: str | None = None
+    mitigations: list[Mitigation] = Field(default_factory=list)
+    mitigations_note: str | None = None
+    memory: MemoryNote | None = None
+    affected_api: list[str] = Field(default_factory=list)
+    policy_scope: PolicyVerdict | None = None
+    cwe: str | None = None
+    # 오케스트레이터가 6.4절로 정한다 (SRF-17).
+    attacker_standing: AttackerStanding | None = None
     links: list[ChainLink] = Field(min_length=1)
     likelihood: Graded[Likelihood]
     impact: Graded[Impact]
@@ -452,6 +772,8 @@ class EscalationRecord(Record):
     missing_links: list[OpenMissingLink] = Field(default_factory=list)
     opened: list[SourceRef] = Field(default_factory=list)
     tool_calls: int = Field(default=0, ge=0)
+    # WRK-13: 검증에 실패해 그 항목만 버린 보조 필드. 무엇을 왜 버렸는지 적는다.
+    dropped_fields: list[str] = Field(default_factory=list)
     started_at: str
     finished_at: str
 
@@ -480,6 +802,12 @@ class ReviewUnit(Record):
     boundary: bool = False
     native: NativeLocation | None = None
     byte_offset: int | None = Field(default=None, ge=0)
+    # 추출기가 기계적으로 붙인 표시 (`UNIT_FLAGS`). 분류와 교차 확인의 대상 선정에 쓴다.
+    flags: list[str] = Field(default_factory=list)
+    # EXT-16: 대상을 알 수 없는 호출(간접 호출)의 수.
+    indirect_calls: int = Field(default=0, ge=0)
+    # SCP-16: 이 단위가 속한 구성요소의 식별자. 후보일 때에도 적는다.
+    component: str | None = None
 
     _relative = field_validator("bundle_path", "container_path")(check_relative_path)
 
@@ -505,6 +833,13 @@ class CallCheck(Record):
     skipped: bool = False
 
 
+class EntryVerdict(Record):
+    """REV-29: 진입점 후보인 함수를 진입점으로 보는지와 그 사유."""
+
+    is_entry: bool
+    reason: str = Field(min_length=1)
+
+
 class ReviewRecord(Record):
     unit_id: str = Field(pattern=UNIT_ID)
     work_unit_id: str = Field(min_length=1)
@@ -518,6 +853,12 @@ class ReviewRecord(Record):
     finding_ids: list[str] = Field(default_factory=list)
     # REV-20: 재검토에서 첫 검토가 놓쳐 새로 등록된 부실 코드.
     new_finding_ids: list[str] = Field(default_factory=list)
+    # REV-28: 의사코드가 미덥지 않다고 적은 곳. 있으면 교차 확인의 대상이 된다.
+    decompiler_doubts: list[str] = Field(default_factory=list)
+    # REV-29: 진입점 후보에 대한 판정. 후보가 아니면 없다.
+    entry_candidate: EntryVerdict | None = None
+    # REV-31: `그 밖` 갈래의 분류로 적혀 등록하지 않은 발견의 분류별 수.
+    skipped_categories: dict[str, int] = Field(default_factory=dict)
     started_at: str
     finished_at: str
 

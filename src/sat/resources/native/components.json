@@ -1,0 +1,933 @@
+{
+ "comment": "알려진 공개 라이브러리의 대응표 (SCP-01, SCP-10, SCP-13, SCP-16). id는 구성요소 레코드에 적는 식별자이다. repos는 OSV 기록의 저장소 주소와 글자가 같아야 한다. symbols는 함수 이름의 패턴(대소문자를 가린다), strings는 문자열 표에 견주는 정규식이며 첫째 묶음이 버전이다(묶음이 비면 버전은 모른다). files는 통째로 그 라이브러리인 대상의 파일 이름 패턴이다. 사용자가 고칠 수 있다.",
+ "components": [
+  {
+   "id": "zlib",
+   "label": "zlib",
+   "repos": [
+    "https://github.com/madler/zlib"
+   ],
+   "symbols": [
+    "inflate",
+    "inflateInit*",
+    "inflateEnd",
+    "inflateReset*",
+    "inflateSync*",
+    "inflate_fast",
+    "inflate_table",
+    "inflateSetDictionary",
+    "deflate",
+    "deflateInit*",
+    "deflateEnd",
+    "deflateReset*",
+    "deflateParams",
+    "deflateBound",
+    "deflateSetDictionary",
+    "adler32",
+    "adler32_z",
+    "adler32_combine*",
+    "crc32_z",
+    "crc32_combine*",
+    "zlibVersion",
+    "zlibCompileFlags",
+    "gzopen*",
+    "gzdopen",
+    "gzread",
+    "gzwrite",
+    "gzclose*",
+    "_tr_*",
+    "zcalloc",
+    "zcfree"
+   ],
+   "strings": [
+    " (?:deflate|inflate) (\\d+\\.\\d+(?:\\.\\d+){0,2}) Copyright 1995-\\d{4} "
+   ],
+   "files": [
+    "libz.so*"
+   ]
+  },
+  {
+   "id": "libpng",
+   "label": "libpng",
+   "repos": [
+    "https://github.com/pnggroup/libpng",
+    "https://github.com/glennrp/libpng"
+   ],
+   "symbols": [
+    "png_*"
+   ],
+   "strings": [
+    "libpng version (\\d+\\.\\d+\\.\\d+)"
+   ],
+   "files": [
+    "libpng*.so*"
+   ]
+  },
+  {
+   "id": "libjpeg-turbo",
+   "label": "libjpeg-turbo",
+   "repos": [
+    "https://github.com/libjpeg-turbo/libjpeg-turbo"
+   ],
+   "symbols": [
+    "jpeg_*",
+    "jinit_*",
+    "tjInit*",
+    "tjCompress*",
+    "tjDecompress*",
+    "tj3*"
+   ],
+   "strings": [
+    "libjpeg-turbo version (\\d+\\.\\d+(?:\\.\\d+)*)"
+   ],
+   "files": [
+    "libjpeg*.so*",
+    "libturbojpeg*.so*"
+   ]
+  },
+  {
+   "id": "libwebp",
+   "label": "libwebp",
+   "repos": [
+    "https://github.com/webmproject/libwebp",
+    "https://chromium.googlesource.com/webm/libwebp"
+   ],
+   "symbols": [
+    "WebP[A-Z]*",
+    "VP8[A-Z]*",
+    "VP8L[A-Z]*"
+   ],
+   "strings": [],
+   "files": [
+    "libwebp*.so*"
+   ]
+  },
+  {
+   "id": "freetype",
+   "label": "FreeType",
+   "repos": [
+    "https://github.com/freetype/freetype",
+    "https://gitlab.freedesktop.org/freetype/freetype"
+   ],
+   "symbols": [
+    "FT_*",
+    "TT_*",
+    "ft_*"
+   ],
+   "strings": [],
+   "files": [
+    "libfreetype*.so*"
+   ]
+  },
+  {
+   "id": "libexpat",
+   "label": "Expat",
+   "repos": [
+    "https://github.com/libexpat/libexpat"
+   ],
+   "symbols": [
+    "XML_*",
+    "Xml[A-Z]*"
+   ],
+   "strings": [
+    "expat_(\\d+\\.\\d+\\.\\d+)"
+   ],
+   "files": [
+    "libexpat*.so*"
+   ]
+  },
+  {
+   "id": "libxml2",
+   "label": "libxml2",
+   "repos": [
+    "https://gitlab.gnome.org/GNOME/libxml2",
+    "https://github.com/GNOME/libxml2"
+   ],
+   "symbols": [
+    "xml[A-Z]*",
+    "html[A-Z]*",
+    "xmlSchema*"
+   ],
+   "strings": [],
+   "files": [
+    "libxml2*.so*"
+   ]
+  },
+  {
+   "id": "sqlite",
+   "label": "SQLite",
+   "repos": [
+    "https://github.com/sqlite/sqlite"
+   ],
+   "symbols": [
+    "sqlite3_*",
+    "sqlite3[A-Z]*"
+   ],
+   "strings": [
+    "^(?:20\\d\\d-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d [0-9a-f]{40,64})()"
+   ],
+   "files": [
+    "libsqlite*.so*",
+    "libsqlcipher.so*"
+   ]
+  },
+  {
+   "id": "openssl",
+   "label": "OpenSSL",
+   "repos": [
+    "https://github.com/openssl/openssl"
+   ],
+   "symbols": [
+    "SSL_*",
+    "EVP_*",
+    "BIO_*",
+    "X509_*",
+    "CRYPTO_*",
+    "OPENSSL_*",
+    "RSA_*",
+    "EC_KEY_*",
+    "BN_*",
+    "ERR_*",
+    "PEM_*",
+    "ASN1_*",
+    "HMAC_*",
+    "SHA256_*",
+    "AES_*"
+   ],
+   "strings": [
+    "OpenSSL (\\d+\\.\\d+\\.\\d+[a-z]*)\\s+\\d+ \\w+ \\d{4}"
+   ],
+   "files": [
+    "libssl*.so*",
+    "libcrypto*.so*"
+   ]
+  },
+  {
+   "id": "curl",
+   "label": "curl",
+   "repos": [
+    "https://github.com/curl/curl"
+   ],
+   "symbols": [
+    "curl_*",
+    "Curl_*"
+   ],
+   "strings": [
+    "libcurl/(\\d+\\.\\d+\\.\\d+)"
+   ],
+   "files": [
+    "libcurl*.so*"
+   ]
+  },
+  {
+   "id": "mbedtls",
+   "label": "Mbed TLS",
+   "repos": [
+    "https://github.com/Mbed-TLS/mbedtls",
+    "https://github.com/ARMmbed/mbedtls"
+   ],
+   "symbols": [
+    "mbedtls_*"
+   ],
+   "strings": [
+    "[Mm]bed TLS (\\d+\\.\\d+\\.\\d+)"
+   ],
+   "files": [
+    "libmbedtls*.so*",
+    "libmbedcrypto*.so*",
+    "libmbedx509*.so*"
+   ]
+  },
+  {
+   "id": "lua",
+   "label": "Lua",
+   "repos": [
+    "https://github.com/lua/lua"
+   ],
+   "symbols": [
+    "lua_*",
+    "luaL_*",
+    "lua[A-Z]_*",
+    "luaopen_*"
+   ],
+   "strings": [
+    "Lua (\\d\\.\\d(?:\\.\\d+)?)  Copyright \\(C\\)",
+    "\\$LuaVersion: Lua (\\d\\.\\d(?:\\.\\d+)?)"
+   ],
+   "files": [
+    "liblua*.so*"
+   ]
+  },
+  {
+   "id": "lz4",
+   "label": "LZ4",
+   "repos": [
+    "https://github.com/lz4/lz4"
+   ],
+   "symbols": [
+    "LZ4_*",
+    "LZ4F_*",
+    "LZ4HC_*"
+   ],
+   "strings": [],
+   "files": [
+    "liblz4*.so*"
+   ]
+  },
+  {
+   "id": "zstd",
+   "label": "Zstandard",
+   "repos": [
+    "https://github.com/facebook/zstd"
+   ],
+   "symbols": [
+    "ZSTD_*",
+    "ZSTDMT_*",
+    "HUF_*",
+    "FSE_*",
+    "HIST_*"
+   ],
+   "strings": [],
+   "files": [
+    "libzstd*.so*"
+   ]
+  },
+  {
+   "id": "brotli",
+   "label": "Brotli",
+   "repos": [
+    "https://github.com/google/brotli"
+   ],
+   "symbols": [
+    "Brotli[A-Z]*",
+    "_kBrotli*"
+   ],
+   "strings": [],
+   "files": [
+    "libbrotli*.so*"
+   ]
+  },
+  {
+   "id": "cjson",
+   "label": "cJSON",
+   "repos": [
+    "https://github.com/DaveGamble/cJSON"
+   ],
+   "symbols": [
+    "cJSON_*"
+   ],
+   "strings": [],
+   "files": [
+    "libcjson*.so*"
+   ]
+  },
+  {
+   "id": "protobuf",
+   "label": "Protocol Buffers",
+   "repos": [
+    "https://github.com/protocolbuffers/protobuf"
+   ],
+   "symbols": [
+    "google::protobuf::*",
+    "_ZN6google8protobuf*",
+    "_ZNK6google8protobuf*"
+   ],
+   "strings": [],
+   "files": [
+    "libprotobuf*.so*"
+   ]
+  },
+  {
+   "id": "harfbuzz",
+   "label": "HarfBuzz",
+   "repos": [
+    "https://github.com/harfbuzz/harfbuzz"
+   ],
+   "symbols": [
+    "hb_*"
+   ],
+   "strings": [],
+   "files": [
+    "libharfbuzz*.so*"
+   ]
+  },
+  {
+   "id": "nghttp2",
+   "label": "nghttp2",
+   "repos": [
+    "https://github.com/nghttp2/nghttp2"
+   ],
+   "symbols": [
+    "nghttp2_*"
+   ],
+   "strings": [
+    "nghttp2/(\\d+\\.\\d+\\.\\d+)"
+   ],
+   "files": [
+    "libnghttp2*.so*"
+   ]
+  },
+  {
+   "id": "libuv",
+   "label": "libuv",
+   "repos": [
+    "https://github.com/libuv/libuv"
+   ],
+   "symbols": [
+    "uv_*",
+    "uv__*"
+   ],
+   "strings": [],
+   "files": [
+    "libuv*.so*"
+   ]
+  },
+  {
+   "id": "bzip2",
+   "label": "bzip2",
+   "repos": [
+    "https://gitlab.com/bzip2/bzip2",
+    "https://sourceware.org/git/bzip2.git"
+   ],
+   "symbols": [
+    "BZ2_*"
+   ],
+   "strings": [
+    "^(1\\.0\\.\\d), \\d{1,2}-[A-Z][a-z]{2}-\\d{4}$"
+   ],
+   "files": [
+    "libbz2*.so*"
+   ]
+  },
+  {
+   "id": "xz",
+   "label": "XZ Utils",
+   "repos": [
+    "https://github.com/tukaani-project/xz"
+   ],
+   "symbols": [
+    "lzma_*"
+   ],
+   "strings": [],
+   "files": [
+    "liblzma*.so*"
+   ]
+  },
+  {
+   "id": "libtiff",
+   "label": "LibTIFF",
+   "repos": [
+    "https://gitlab.com/libtiff/libtiff"
+   ],
+   "symbols": [
+    "TIFF[A-Z]*",
+    "_TIFF*"
+   ],
+   "strings": [
+    "LIBTIFF, Version (\\d+\\.\\d+\\.\\d+)"
+   ],
+   "files": [
+    "libtiff*.so*"
+   ]
+  },
+  {
+   "id": "opus",
+   "label": "Opus",
+   "repos": [
+    "https://github.com/xiph/opus"
+   ],
+   "symbols": [
+    "opus_*",
+    "silk_*",
+    "celt_*"
+   ],
+   "strings": [
+    "libopus (\\d+\\.\\d+(?:\\.\\d+)?)"
+   ],
+   "files": [
+    "libopus*.so*"
+   ]
+  },
+  {
+   "id": "vorbis",
+   "label": "Vorbis",
+   "repos": [
+    "https://github.com/xiph/vorbis"
+   ],
+   "symbols": [
+    "vorbis_*",
+    "ov_*"
+   ],
+   "strings": [
+    "Xiph\\.Org libVorbis (\\d+\\.\\d+\\.\\d+)"
+   ],
+   "files": [
+    "libvorbis*.so*",
+    "libVorbisPlugin.so"
+   ]
+  },
+  {
+   "id": "ogg",
+   "label": "Ogg",
+   "repos": [
+    "https://github.com/xiph/ogg"
+   ],
+   "symbols": [
+    "ogg_*",
+    "oggpack_*",
+    "oggpackB_*"
+   ],
+   "strings": [],
+   "files": [
+    "libogg*.so*"
+   ]
+  },
+  {
+   "id": "ffmpeg",
+   "label": "FFmpeg",
+   "repos": [
+    "https://github.com/FFmpeg/FFmpeg"
+   ],
+   "symbols": [
+    "avcodec_*",
+    "avformat_*",
+    "av_*",
+    "avio_*",
+    "sws_*",
+    "swr_*",
+    "ff_*"
+   ],
+   "strings": [
+    "FFmpeg version (\\d+\\.\\d+(?:\\.\\d+)?)"
+   ],
+   "files": [
+    "libavcodec*.so*",
+    "libavformat*.so*",
+    "libavutil*.so*",
+    "libswscale*.so*",
+    "libswresample*.so*",
+    "libffmpeg*.so*"
+   ]
+  },
+  {
+   "id": "tinyxml2",
+   "label": "TinyXML-2",
+   "repos": [
+    "https://github.com/leethomason/tinyxml2"
+   ],
+   "symbols": [
+    "tinyxml2::*",
+    "_ZN8tinyxml2*",
+    "_ZNK8tinyxml2*"
+   ],
+   "strings": [],
+   "files": [
+    "libtinyxml2*.so*"
+   ]
+  },
+  {
+   "id": "jsoncpp",
+   "label": "JsonCpp",
+   "repos": [
+    "https://github.com/open-source-parsers/jsoncpp"
+   ],
+   "symbols": [
+    "Json::*",
+    "_ZN4Json*",
+    "_ZNK4Json*"
+   ],
+   "strings": [],
+   "files": [
+    "libjsoncpp*.so*"
+   ]
+  },
+  {
+   "id": "pcre2",
+   "label": "PCRE2",
+   "repos": [
+    "https://github.com/PCRE2Project/pcre2"
+   ],
+   "symbols": [
+    "pcre2_*"
+   ],
+   "strings": [],
+   "files": [
+    "libpcre2*.so*"
+   ]
+  },
+  {
+   "id": "icu",
+   "label": "ICU",
+   "repos": [
+    "https://github.com/unicode-org/icu"
+   ],
+   "symbols": [
+    "ucnv_*",
+    "uloc_*",
+    "ubrk_*",
+    "u_str*_[0-9]*",
+    "icu_[0-9]*::*"
+   ],
+   "strings": [],
+   "files": [
+    "libicuuc*.so*",
+    "libicui18n*.so*"
+   ]
+  },
+  {
+   "id": "giflib",
+   "label": "GIFLIB",
+   "repos": [],
+   "symbols": [
+    "DGif*",
+    "EGif*",
+    "GifMake*",
+    "GifFree*"
+   ],
+   "strings": [],
+   "files": [
+    "libgif*.so*"
+   ]
+  },
+  {
+   "id": "minizip",
+   "label": "minizip (zlib contrib)",
+   "repos": [
+    "https://github.com/madler/zlib"
+   ],
+   "symbols": [
+    "unzOpen*",
+    "unzClose*",
+    "unzRead*",
+    "unzGo*",
+    "unzGet*",
+    "unzLocate*",
+    "zipOpen*",
+    "zipClose*",
+    "zipWriteInFileInZip"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "boringssl",
+   "label": "BoringSSL",
+   "repos": [
+    "https://boringssl.googlesource.com/boringssl"
+   ],
+   "symbols": [],
+   "strings": [
+    "(BoringSSL)()"
+   ],
+   "files": []
+  },
+  {
+   "id": "mono",
+   "label": "Mono 런타임",
+   "repos": [
+    "https://github.com/mono/mono"
+   ],
+   "symbols": [
+    "mono_*"
+   ],
+   "strings": [],
+   "files": [
+    "libmonosgen-2.0.so",
+    "libmonodroid.so",
+    "libmono*.so"
+   ]
+  },
+  {
+   "id": "dotnet-bcl",
+   "label": ".NET 기본 클래스 라이브러리 (IL2CPP로 옮겨진 것)",
+   "repos": [
+    "https://github.com/mono/mono",
+    "https://github.com/dotnet/runtime"
+   ],
+   "symbols": [
+    "System.*",
+    "Mono.*",
+    "Microsoft.*",
+    "Internal.*",
+    "Interop.*",
+    "MS.*",
+    "Locale$$*",
+    "SR$$*",
+    "Consts$$*",
+    "__Il2CppComObject$$*",
+    "__Il2CppComDelegate$$*",
+    "Il2CppComObject*",
+    "Unity.IL2CPP.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "unity-engine",
+   "label": "Unity 엔진의 관리 코드 (IL2CPP로 옮겨진 것)",
+   "repos": [],
+   "symbols": [
+    "UnityEngine.*",
+    "UnityEngineInternal.*",
+    "Unity.*",
+    "TMPro.*",
+    "UnityEditor.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "newtonsoft-json",
+   "label": "Json.NET",
+   "repos": [
+    "https://github.com/JamesNK/Newtonsoft.Json"
+   ],
+   "symbols": [
+    "Newtonsoft.Json.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "protobuf-csharp",
+   "label": "Protocol Buffers (C#)",
+   "repos": [
+    "https://github.com/protocolbuffers/protobuf"
+   ],
+   "symbols": [
+    "Google.Protobuf.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "flatbuffers-csharp",
+   "label": "FlatBuffers (C#)",
+   "repos": [
+    "https://github.com/google/flatbuffers"
+   ],
+   "symbols": [
+    "FlatBuffers.*",
+    "Google.FlatBuffers.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "dotween",
+   "label": "DOTween",
+   "repos": [],
+   "symbols": [
+    "DG.Tweening.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "spine-unity",
+   "label": "Spine 런타임",
+   "repos": [
+    "https://github.com/EsotericSoftware/spine-runtimes"
+   ],
+   "symbols": [
+    "Spine.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "firebase-unity",
+   "label": "Firebase Unity SDK",
+   "repos": [],
+   "symbols": [
+    "Firebase.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "unirx",
+   "label": "UniRx",
+   "repos": [
+    "https://github.com/neuecc/UniRx"
+   ],
+   "symbols": [
+    "UniRx.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "unitask",
+   "label": "UniTask",
+   "repos": [
+    "https://github.com/Cysharp/UniTask"
+   ],
+   "symbols": [
+    "Cysharp.Threading.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "messagepack-csharp",
+   "label": "MessagePack for C#",
+   "repos": [
+    "https://github.com/MessagePack-CSharp/MessagePack-CSharp"
+   ],
+   "symbols": [
+    "MessagePack.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "magiconion",
+   "label": "MagicOnion",
+   "repos": [
+    "https://github.com/Cysharp/MagicOnion"
+   ],
+   "symbols": [
+    "MagicOnion.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "grpc-csharp",
+   "label": "gRPC (C#)",
+   "repos": [
+    "https://github.com/grpc/grpc"
+   ],
+   "symbols": [
+    "Grpc.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "sharpziplib",
+   "label": "SharpZipLib",
+   "repos": [
+    "https://github.com/icsharpcode/SharpZipLib"
+   ],
+   "symbols": [
+    "ICSharpCode.SharpZipLib.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "bouncycastle-csharp",
+   "label": "Bouncy Castle (C#)",
+   "repos": [
+    "https://github.com/bcgit/bc-csharp"
+   ],
+   "symbols": [
+    "Org.BouncyCastle.*",
+    "BestHTTP.SecureProtocol.Org.BouncyCastle.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "besthttp",
+   "label": "Best HTTP",
+   "repos": [],
+   "symbols": [
+    "BestHTTP.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "zenject",
+   "label": "Zenject",
+   "repos": [
+    "https://github.com/modesttree/Zenject"
+   ],
+   "symbols": [
+    "Zenject.*",
+    "ModestTree.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "litjson",
+   "label": "LitJSON",
+   "repos": [
+    "https://github.com/LitJSON/litjson"
+   ],
+   "symbols": [
+    "LitJson.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "cinemachine",
+   "label": "Cinemachine",
+   "repos": [],
+   "symbols": [
+    "Cinemachine.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "dotnetzip",
+   "label": "DotNetZip",
+   "repos": [
+    "https://github.com/haf/DotNetZip.Semverd"
+   ],
+   "symbols": [
+    "Ionic.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "google-play-games",
+   "label": "Google Play Games 플러그인",
+   "repos": [],
+   "symbols": [
+    "GooglePlayGames.*",
+    "Google.Play.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "facebook-unity",
+   "label": "Facebook Unity SDK",
+   "repos": [],
+   "symbols": [
+    "Facebook.Unity.*",
+    "Facebook.MiniJSON.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "appsflyer-unity",
+   "label": "AppsFlyer Unity SDK",
+   "repos": [],
+   "symbols": [
+    "AppsFlyerSDK.*"
+   ],
+   "strings": [],
+   "files": []
+  },
+  {
+   "id": "il2cpp-runtime",
+   "label": "IL2CPP 런타임의 API",
+   "repos": [],
+   "symbols": [
+    "il2cpp_*"
+   ],
+   "strings": [],
+   "files": []
+  }
+ ]
+}

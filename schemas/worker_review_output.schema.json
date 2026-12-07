@@ -1,5 +1,26 @@
 {
   "$defs": {
+    "EntryVerdict": {
+      "additionalProperties": false,
+      "description": "REV-29: 진입점 후보인 함수를 진입점으로 보는지와 그 사유.",
+      "properties": {
+        "is_entry": {
+          "title": "Is Entry",
+          "type": "boolean"
+        },
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "is_entry",
+        "reason"
+      ],
+      "title": "EntryVerdict",
+      "type": "object"
+    },
     "FindingDraft": {
       "additionalProperties": false,
       "properties": {
@@ -28,6 +49,34 @@
             }
           ],
           "title": "Constraints"
+        },
+        "entry_kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Entry Kind"
+        },
+        "flows_to": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FlowsTo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/InputSource"
+          },
+          "title": "Inputs",
+          "type": "array"
         },
         "kind": {
           "$ref": "#/$defs/FindingKind"
@@ -105,6 +154,9 @@
         "capability",
         "constraints",
         "trust_assumption",
+        "inputs",
+        "flows_to",
+        "entry_kind",
         "verified",
         "unverified"
       ],
@@ -120,6 +172,43 @@
       ],
       "title": "FindingKind",
       "type": "string"
+    },
+    "FlowTarget": {
+      "description": "REV-31: `조력` 갈래의 값이나 상태가 흘러가는 곳.",
+      "enum": [
+        "길이",
+        "인덱스",
+        "포인터",
+        "할당 크기",
+        "해제 시점",
+        "명령 문자열",
+        "경로",
+        "인증·권한 판단",
+        "비밀값",
+        "미상"
+      ],
+      "title": "FlowTarget",
+      "type": "string"
+    },
+    "FlowsTo": {
+      "additionalProperties": false,
+      "description": "REV-31: `조력` 갈래의 발견이 닿는 곳과 그렇게 본 근거.",
+      "properties": {
+        "basis": {
+          "minLength": 1,
+          "title": "Basis",
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/FlowTarget"
+        }
+      },
+      "required": [
+        "target",
+        "basis"
+      ],
+      "title": "FlowsTo",
+      "type": "object"
     },
     "InjectionSuspect": {
       "additionalProperties": false,
@@ -155,6 +244,70 @@
       "title": "InjectionSuspect",
       "type": "object"
     },
+    "InputKind": {
+      "description": "REV-30: 전제가 기대는 값의 출처.",
+      "enum": [
+        "인자",
+        "인자가 가리키는 메모리",
+        "전역 변수",
+        "읽어 들인 외부 데이터",
+        "다른 함수의 반환값",
+        "미상"
+      ],
+      "title": "InputKind",
+      "type": "string"
+    },
+    "InputSource": {
+      "additionalProperties": false,
+      "description": "REV-30: 전제가 기대는 값 하나의 출처.\n\n`index`는 인자의 번호(1부터)이고 `인자`, `인자가 가리키는 메모리`에 적는다. `name`은 전역\n변수의 이름이거나, 값을 돌려준 함수 또는 외부 데이터를 읽어 들인 함수의 이름이다.",
+      "properties": {
+        "index": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Index"
+        },
+        "kind": {
+          "$ref": "#/$defs/InputKind"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Name"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Note"
+        }
+      },
+      "required": [
+        "kind",
+        "index",
+        "name",
+        "note"
+      ],
+      "title": "InputSource",
+      "type": "object"
+    },
     "PrimitiveSide": {
       "additionalProperties": false,
       "description": "REV-16, REV-21: 전제 또는 능력. 표준 태그와 설명으로 적는다.",
@@ -187,6 +340,23 @@
           "title": "Calls",
           "type": "array"
         },
+        "decompiler_doubts": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Decompiler Doubts",
+          "type": "array"
+        },
+        "entry_candidate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EntryVerdict"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "summary": {
           "minLength": 1,
           "title": "Summary",
@@ -205,7 +375,9 @@
         "unit_id",
         "verdict",
         "summary",
-        "calls"
+        "calls",
+        "decompiler_doubts",
+        "entry_candidate"
       ],
       "title": "UnitResult",
       "type": "object"

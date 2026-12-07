@@ -1,0 +1,106 @@
+{
+  "additionalProperties": false,
+  "description": "대상 바이너리 안의 구성요소, 또는 통째로 식별된 라이브러리 (SCP-01, SCP-16, 부록 A.4).",
+  "properties": {
+    "approved": {
+      "default": false,
+      "title": "Approved",
+      "type": "boolean"
+    },
+    "binary_id": {
+      "pattern": "^B-\\d{6}$",
+      "title": "Binary Id",
+      "type": "string"
+    },
+    "evidence": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Evidence",
+      "type": "array"
+    },
+    "functions": {
+      "minimum": 0,
+      "title": "Functions",
+      "type": "integer"
+    },
+    "label": {
+      "minLength": 1,
+      "title": "Label",
+      "type": "string"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "treatment": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Treatment"
+    },
+    "version": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Version"
+    },
+    "version_evidence": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Version Evidence"
+    },
+    "vuln_lookup": {
+      "default": "조회하지 않음",
+      "title": "Vuln Lookup",
+      "type": "string"
+    },
+    "vuln_lookup_detail": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Vuln Lookup Detail"
+    },
+    "whole_binary": {
+      "default": false,
+      "title": "Whole Binary",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "binary_id",
+    "name",
+    "label",
+    "evidence",
+    "functions"
+  ],
+  "title": "Component",
+  "type": "object"
+}
