@@ -23,6 +23,8 @@ RETIRED = "retired"
 
 # 서버가 호출을 받지 않아 단계를 멈춘 사유. 실행 보호가 시작과 끝에 지운다 (OPS-05).
 META_HALT = "halt_reason"
+# 워커 도구가 일을 시작하지 못했을 때 멈춘 사유의 머리말. 실행 보호가 이것으로 안내를 가른다.
+TOOL_FAILED = "워커 도구를 실행하지 못했다"
 
 
 class QueueError(RuntimeError):

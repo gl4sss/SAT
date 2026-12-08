@@ -22,6 +22,7 @@ from pathlib import Path
 
 from sat.config import WEB_SEARCH_CACHED, WEB_SEARCH_OFF, Config
 from sat.ops import children
+from sat.orchestrator.queue import TOOL_FAILED
 
 CODEX_HOME_ENV = "CODEX_HOME"
 # 설정에 없어도 Codex가 기본으로 띄우는 MCP 서버.
@@ -66,6 +67,9 @@ class WorkerResult:
     transient: bool = False
     # 사용량 한도 때문에 실패했다. 다시 시도한 뒤에도 그러면 단계를 멈출 사유이다 (OPS-05).
     limited: bool = False
+    # 워커 도구가 일을 시작하지 못했다(실행 파일을 띄우지 못했거나, 이벤트 하나 없이 죽었다).
+    # 작업 단위의 탓이 아니다. 시도로 세지 않고 단계를 멈출 사유이다.
+    unavailable: bool = False
     session_id: str | None = None
     usage: Usage = field(default_factory=Usage)
     tool_calls: int = 0
@@ -385,6 +389,7 @@ class CodexRunner:
                     error=result.error,
                     transient=result.transient,
                     limited=result.limited,
+                    unavailable=result.unavailable,
                     session_id=result.session_id,
                     usage=result.usage,
                     tool_calls=result.tool_calls,
@@ -414,12 +419,23 @@ class CodexRunner:
                 web_search=web_search,
                 reasoning_effort=self.reasoning_effort,
             )
-            done = self._run(command, prompt, work, self.config.worker.timeout_seconds)
+            try:
+                done = self._run(command, prompt, work, self.config.worker.timeout_seconds)
+            except OSError as exc:
+                return WorkerResult(ok=False, error=f"{TOOL_FAILED}: {exc}", unavailable=True)
             session_id, usage, tool_calls, failure = parse_events(done.stdout)
             base = dict(session_id=session_id, usage=usage, tool_calls=tool_calls)
             if done.timed_out:
                 return WorkerResult(ok=False, error="시간 제한을 넘었다", transient=True, **base)
             # 표준 오류는 근거로 쓰지 않는다. 종료 코드와 이벤트로 판단한다.
+            if done.returncode != 0 and failure is None and session_id is None:
+                # 세션을 열기도 전에 죽었다. 프롬프트가 아니라 도구나 실행 환경의 문제이다.
+                # 표준 오류의 첫 줄은 사용자가 원인을 찾을 수 있게 덧붙일 뿐이다.
+                hint = next((line.strip() for line in done.stderr.splitlines() if line.strip()), "")
+                message = f"{TOOL_FAILED}: 종료 코드 {done.returncode}"
+                if hint:
+                    message += f" ({hint[:200]})"
+                return WorkerResult(ok=False, error=message, unavailable=True, **base)
             if done.returncode != 0 or failure is not None:
                 message = failure or f"종료 코드 {done.returncode}"
                 return WorkerResult(

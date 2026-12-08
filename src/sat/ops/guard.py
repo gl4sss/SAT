@@ -19,6 +19,7 @@ from pathlib import Path
 from sat.ops import children
 from sat.ops.keepawake import keep_awake
 from sat.ops.netmon import ConnectionMonitor
+from sat.orchestrator.queue import TOOL_FAILED
 from sat.project import Project
 
 META_PAUSE = "pause_requested"
@@ -127,13 +128,22 @@ def run_guard(
         elif halted():
             # OPS-05: 사용량 한도는 기다려도 풀리지 않았다. 실패한 시도로 세지 않고 멈춘 것이다.
             reason = f"{REASON_UNAVAILABLE}: {halted()}"
-            print(
-                f"\n{REASON_UNAVAILABLE} (사용량 한도). 진행 중이던 작업은 실패로 세지 않았다.\n"
-                f"  서버의 응답: {halted()}\n"
-                "  한도가 풀린 뒤 같은 명령을 다시 실행하면 이어서 한다. "
-                "남은 한도는 `sat quota`로 본다.",
-                file=sys.stderr,
-            )
+            if str(halted()).startswith(TOOL_FAILED):
+                reason = str(halted())
+                print(
+                    f"\n{halted()}\n"
+                    "  진행 중이던 작업은 실패로 세지 않았다. `codex --version`이 도는지 확인하고 "
+                    "고친 뒤 같은 명령을 다시 실행하면 이어서 한다.",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    f"\n{REASON_UNAVAILABLE} (사용량 한도). 진행 중이던 작업은 실패로 세지 "
+                    f"않았다.\n  서버의 응답: {halted()}\n"
+                    "  한도가 풀린 뒤 같은 명령을 다시 실행하면 이어서 한다. "
+                    "남은 한도는 `sat quota`로 본다.",
+                    file=sys.stderr,
+                )
     except KeyboardInterrupt:
         reason = REASON_INTERRUPTED
         raise

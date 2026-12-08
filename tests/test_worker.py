@@ -227,6 +227,38 @@ def test_a_usage_limit_is_told_apart_from_other_transient_failures():
     assert not codex.call("p", SCHEMA).limited  # 시간 제한은 그 작업의 실패로 센다
 
 
+def test_a_worker_that_never_starts_is_told_apart_from_a_failed_task():
+    """워커가 세션을 열기도 전에 죽으면 작업의 실패가 아니라 도구의 문제로 알린다.
+
+    nexon의 본 검토 도중 Homebrew가 라이브러리를 바꾸어 `codex`(node)가 뜨지 못했다. 그 실패가
+    청크마다 시도 횟수를 다 쓰게 해, 청크가 쪼개지고 단위가 검토 불가로 넘어갔다.
+    """
+    from sat.orchestrator.queue import TOOL_FAILED
+
+    dead = CompletedCommand(-6, "", "dyld[1]: Library not loaded: libllhttp.9.4.dylib\n  more\n")
+    codex, fake, sleeps = runner([dead], transient_retries=3)
+    result = codex.call("p", SCHEMA)
+    assert not result.ok and result.unavailable and not result.transient and not result.limited
+    assert result.error == (
+        f"{TOOL_FAILED}: 종료 코드 -6 (dyld[1]: Library not loaded: libllhttp.9.4.dylib)"
+    )
+    assert len(fake.commands) == 1 and sleeps == []  # 기다렸다 다시 하지 않는다
+
+    # 세션을 연 뒤의 실패와 서버가 알린 실패는 그 작업의 실패이다.
+    told = CompletedCommand(1, failed_events("invalid schema"), "")
+    codex, _, _ = runner([told], transient_retries=0)
+    assert not codex.call("p", SCHEMA).unavailable
+
+    def missing(command, prompt, cwd, timeout):
+        raise FileNotFoundError(2, "No such file or directory", "codex")
+
+    from sat.worker.codex import CodexRunner
+
+    gone = CodexRunner(codex.config, run=missing, sleep=lambda _s: None, mcp_servers=[])
+    result = gone.call("p", SCHEMA)
+    assert result.unavailable and result.error.startswith(TOOL_FAILED)
+
+
 def test_timeout_counts_as_transient():
     codex, _, sleeps = runner(
         [CompletedCommand(-1, "", "", timed_out=True), CompletedCommand(0, OK_EVENTS, "")],

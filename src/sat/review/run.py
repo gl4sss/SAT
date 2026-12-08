@@ -120,10 +120,11 @@ def failed_call(result) -> Validation:
     """워커 호출이 실패했을 때의 검증 결과.
 
     사용량 한도로 실패한 것은 작업 단위의 탓이 아니다. 시도로 세지 않고 단계를 멈춘다 (OPS-05).
+    워커 도구가 일을 시작하지 못한 것도 같다. 그대로 두면 모든 청크가 시도를 다 쓰고 쪼개져
+    검토 불가로 넘어간다.
     """
-    return Validation(
-        False, result.error or "워커 호출 실패", halt=bool(getattr(result, "limited", False))
-    )
+    halt = bool(getattr(result, "limited", False) or getattr(result, "unavailable", False))
+    return Validation(False, result.error or "워커 호출 실패", halt=halt)
 
 
 def over_budget(project: Project) -> bool:

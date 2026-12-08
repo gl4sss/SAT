@@ -1713,6 +1713,37 @@ def test_candidate_verdict_is_recorded_by_the_run(project):
     assert records and all(not r.entry_candidate.is_entry for r in records)
 
 
+def test_a_worker_that_cannot_start_stops_the_review_without_spending_attempts(project):
+    """워커 도구가 뜨지 못하면 단계를 멈춘다. 청크를 쪼개거나 단위를 검토 불가로 돌리지 않는다.
+
+    nexon의 본 검토에서 `codex`가 실행 직후 죽기 시작하자(종료 코드 -6) 15분 사이에 청크
+    1,100여 개가 실패로 넘어가고 600여 개가 쪼개졌으며 단위 59개가 검토 불가가 되었다.
+    """
+    from sat.orchestrator.queue import TOOL_FAILED
+
+    dead = WorkerResult(ok=False, error=f"{TOOL_FAILED}: 종료 코드 -6", unavailable=True)
+    worker = FakeWorker(lambda units, default: dead)
+    skip_pilot(project)
+    summary = run_review(
+        project, worker, should_stop=lambda: project.queue.halt_reason() is not None
+    )
+    assert summary.split == 0 and summary.unreviewable == [] and summary.completed == 0
+    assert project.queue.halt_reason() == f"{TOOL_FAILED}: 종료 코드 -6"
+    left = project.queue.list("S2")
+    assert left and {(wu.state, wu.attempts) for wu in left} == {("pending", 0)}
+    assert project.requests.pending() == []
+    assert set(states(project).values()) == {ReviewState.NOT_REVIEWED}
+    assert all(
+        project.store.get_unit(unit_id).scope is Scope.IN_SCOPE for unit_id in states(project)
+    )
+
+    # 고친 뒤 다시 실행하면 처음 계획한 청크 그대로 이어서 한다.
+    project.queue.clear_halt()
+    again = run_review(project, FakeWorker())
+    assert again.split == 0 and again.planned == 0
+    assert set(states(project).values()) == {ReviewState.REVIEWED}
+
+
 def test_rejected_output_is_retried_then_split_then_marked_unreviewable(project):
     """WRK-05, REV-15."""
 
