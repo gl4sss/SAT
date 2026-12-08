@@ -18,6 +18,9 @@
   </tbody>
 </table>
 </div>
+{% if q.recheck.remaining_units %}
+<p class="notice">재검토를 돌리지 않고 남긴 것: 청크 {{ q.recheck.remaining_work_units | num }}개, 단위 {{ q.recheck.remaining_units | num }}개 (설정 <code>review.recheck_ratio</code>가 0이다)</p>
+{% endif %}
 {% if q.recheck.full_recheck_kinds %}
 <p class="notice">미탐률이 기준을 넘어 전체를 다시 검토한 종류: {{ q.recheck.full_recheck_kinds | join(', ') }}</p>
 {% endif %}

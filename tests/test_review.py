@@ -2332,6 +2332,44 @@ def test_interrupted_recheck_keeps_the_gate_closed_and_resumes(tmp_path):
         assert all(row["n"] == 1 for row in counts)  # 끝난 재검토를 다시 하지 않는다
 
 
+def test_turning_the_recheck_off_midway_leaves_the_rest_and_opens_the_gate(tmp_path):
+    """REV-14: 도중에 비율을 0으로 두면 남은 재검토를 돌리지 않고, 남긴 수를 적고 넘어간다."""
+    text = "[review]\ncrosscheck = true\nchunk_max_lines = 3\nrecheck_ratio = {ratio}\n"
+    with configured(tmp_path, text.format(ratio=1.0)) as p:
+        worker = FakeWorker()
+        run_review(p, worker)
+        approve_pilot(p)
+        paused = run_review(
+            p, worker, should_stop=lambda: p.queue.counts(RECHECK_STAGE)["done"] >= 1
+        )
+        assert paused.recheck["status"] == "진행 중" and paused.stage == "S2"
+        (p.directory / CONFIG_FILENAME).write_text(text.format(ratio=0), encoding="utf-8")
+
+    with open_project(tmp_path / "projects", "demo") as p:
+        counts = p.queue.counts(RECHECK_STAGE)
+        waiting = counts["pending"]
+        assert waiting >= 1
+        rechecked = {
+            r["unit_id"]
+            for r in p.store.query(
+                "SELECT unit_id FROM reviews WHERE work_unit_id LIKE 'S2-recheck-%'"
+            )
+        }
+        worker = FakeWorker()
+        summary = run_review(p, worker)
+
+        assert summary.recheck["status"] == "건너뜀"
+        assert summary.recheck["sample_units"] == len(rechecked)
+        assert summary.recheck["remaining_work_units"] == waiting
+        assert summary.recheck["remaining_units"] == len(set(ALL_UNITS) - rechecked)
+        assert sum(e["rechecked"] for e in summary.recheck["by_kind"].values()) == len(rechecked)
+        # 남은 재검토는 돌리지 않고 그대로 둔다.
+        assert p.queue.counts(RECHECK_STAGE) == counts
+        assert events(p, "recheck_skipped") == [summary.recheck]
+        assert stages.read_snapshot(p.store).recheck_done
+        assert summary.stage == "S3"
+
+
 # ---------------------------------------------------------------- 교차 확인 (T2-04)
 
 

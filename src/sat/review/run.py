@@ -701,6 +701,38 @@ def run_recheck(
     return result
 
 
+def skip_recheck(project: Project) -> dict:
+    """표본 재검토를 돌리지 않고 넘어간다 (`review.recheck_ratio`가 0이다).
+
+    재지 않은 것의 수를 남긴다 (조용히 줄이지 않는다). 앞서 끝난 재검토의 결과와 거기서 등록된
+    부실 코드는 그대로 두고, 대기 중인 작업도 지우지 않는다. 미탐률은 재검토를 마친 단위만으로
+    낸다. G2의 표본 재검토 조건은 채운 것으로 둔다. 단계가 S2에 머무는 동안 비율을 올리고
+    `recheck_done`을 되돌려 검토를 다시 실행하면 남은 작업을 이어서 본다.
+    """
+    store = project.store
+    waiting = [
+        wu for wu in project.queue.list(RECHECK_STAGE) if wu.state not in ("done", "retired")
+    ]
+    rechecked = set(_recheck_records(project))
+    left = {u["unit_id"] for wu in waiting for u in wu.payload["units"]} - rechecked
+    result = {
+        "status": SKIPPED,
+        "sample_units": len(rechecked),
+        "threshold": project.config.review.miss_rate_threshold,
+        "by_kind": miss_rates(project, rechecked),
+        "full_recheck_kinds": list(store.get_meta(META_RECHECK, {}).get("full_recheck_kinds", [])),
+        "remaining_work_units": len(waiting),
+        "remaining_units": len(left),
+    }
+    previous = store.get_meta(META_RECHECK)
+    with store.transaction():
+        store.set_meta(META_RECHECK, result)
+        store.set_meta(stages.META_RECHECK_DONE, True)
+        if previous != result:
+            store.log_event("recheck_skipped", result)
+    return result
+
+
 # ---------------------------------------------------------------- 교차 확인 (REV-27, REV-28)
 
 
@@ -1090,7 +1122,10 @@ def run_review(
         snapshot = stages.read_snapshot(store)
         if stages.coverage(snapshot).complete:
             if not snapshot.recheck_done:
-                summary.recheck = run_recheck(project, worker, run_id, should_stop)
+                if project.config.review.recheck_ratio > 0:
+                    summary.recheck = run_recheck(project, worker, run_id, should_stop)
+                else:
+                    summary.recheck = skip_recheck(project)
             # 교차 확인은 재검토가 더한 발견까지 보아야 하므로 재검토 뒤에 한다 (REV-27).
             if stages.read_snapshot(store).recheck_done:
                 if project.config.review.crosscheck:

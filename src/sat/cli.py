@@ -114,6 +114,13 @@ def list_command(root: RootOption = None) -> None:
         )
 
 
+def _recheck_left_line(recheck: dict) -> str:
+    return (
+        f"  돌리지 않고 남긴 재검토: 청크 {recheck['remaining_work_units']}개, "
+        f"단위 {recheck['remaining_units']}개"
+    )
+
+
 def _cross_line(cross: dict) -> str:
     """교차 확인의 결과를 한 줄로 적는다. 설정으로 꺼서 건너뛴 것은 그 수를 밝힌다."""
     results = ", ".join(f"{k} {v:,}건" for k, v in sorted(cross["by_result"].items()))
@@ -166,6 +173,8 @@ def status_command(name: str, root: RootOption = None) -> None:
                 f"  {kind}: 재검토 {entry['rechecked']}/{entry['sampled']}개, "
                 f"미탐률 {entry['miss_rate']:.1%}"
             )
+        if recheck.get("remaining_units"):
+            typer.echo(_recheck_left_line(recheck))
     if cross:
         typer.echo(_cross_line(cross))
     if escalation and escalation.get("finished"):
@@ -557,6 +566,8 @@ def review(
         if recheck["full_recheck_kinds"]:
             kinds = ", ".join(recheck["full_recheck_kinds"])
             typer.echo(f"  미탐률이 기준을 넘어 전체를 다시 검토한 종류: {kinds}")
+        if recheck.get("remaining_units"):
+            typer.echo(_recheck_left_line(recheck))
     if summary.crosscheck is not None:
         typer.echo(_cross_line(summary.crosscheck))
     typer.echo(f"커버리지: {cov.percent:.1f}% (완료 {cov.done_units} / 전체 {cov.total_units})")

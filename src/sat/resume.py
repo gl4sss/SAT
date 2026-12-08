@@ -31,6 +31,8 @@ EVENT_NAMES = {
     "recovered": "중단된 작업 단위를 되돌림",
     "denominator_grew": "검토할 단위가 늘어 앞 단계로 되돌아감",
     "recheck_finished": "표본 재검토가 끝남",
+    "recheck_skipped": "표본 재검토를 건너뜀",
+    "worker_call_failed": "워커 호출이 실패함",
     "escalate_finished": "취약점 키우기의 탐색이 끝남",
     "triage_finished": "부실 코드의 선별 평가가 끝남",
     "escalate_rejected": "취약점 키우기의 응답이 검증에 불합격함",

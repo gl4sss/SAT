@@ -321,6 +321,8 @@ def summary_facts(project: Project, today: str) -> Facts:
         facts.number(section, f"미탐률(%): {kind}", round(entry["miss_rate"] * 100, 1))
     if recheck.get("full_recheck_kinds"):
         section.append(f"- 전체를 다시 검토한 종류: {', '.join(recheck['full_recheck_kinds'])}")
+    if recheck.get("remaining_units"):
+        facts.number(section, "재검토를 돌리지 않고 남긴 단위 수", recheck["remaining_units"])
     facts.sections.append(("표본 재검토", section))
 
     section = []
