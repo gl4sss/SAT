@@ -68,6 +68,8 @@ from sat.escalate.run import (
 )
 from sat.escalate.status import (
     REASON_ASSUMPTIONS,
+    REASON_GIVEN_PREMISE,
+    REASON_NO_CONTROLLER,
     REASON_TRUSTED,
     REASON_UNKNOWN_CONTROLLER,
     attacker_standing,
@@ -1536,12 +1538,29 @@ def test_status_rules_apply_from_the_top():
         ChainStatus.CONDITIONAL,
         REASON_ASSUMPTIONS.format(count=1),
     )
-    # 값을 정하는 쪽이 `미상`이면 가정이 모두 풀려도 조건부이다.
-    assert chain_status(likely, 0, unknown, solved) == (
+    # 값을 정하는 쪽이 `미상`이면 확인된 호출자로 가정이 모두 풀려도 조건부이다. 호출자를
+    # 확인한 것은 값이 전달되는 길을 보인 것이지 누가 정하는지를 밝힌 것이 아니다.
+    here = {"bundle_path": path_of("jni"), "line_start": 5, "line_end": 5}
+    confirmed = [
+        CallerAssumption.model_validate(
+            assumption(resolved=True, resolution="확인된 호출자", resolution_evidence=here)
+        )
+    ]
+    unknown_stays = (ChainStatus.CONDITIONAL, REASON_UNKNOWN_CONTROLLER)
+    assert chain_status(likely, 0, unknown, confirmed) == unknown_stays
+    assert chain_status(likely, 0, unknown, []) == unknown_stays
+    # 주어진 전제가 가정을 풀었으면 `미상`이어도 성립이고, 전제에 기댄 것을 사유로 남긴다.
+    leaning = (ChainStatus.ESTABLISHED, REASON_GIVEN_PREMISE)
+    assert chain_status(likely, 0, unknown, solved) == leaning
+    assert chain_status(likely, 0, unknown, solved + confirmed) == leaning
+    # 풀리지 않은 가정이 하나라도 남으면 전제가 있어도 조건부이다.
+    assert chain_status(likely, 0, unknown, solved + open_one) == (
         ChainStatus.CONDITIONAL,
-        REASON_UNKNOWN_CONTROLLER,
+        REASON_ASSUMPTIONS.format(count=1),
     )
+    # 값을 정하는 쪽을 아예 적지 않은 체인은 전제로 가정이 풀려도 조건부이다.
     assert status(likely, 0, None, []) is ChainStatus.CONDITIONAL
+    assert chain_status(likely, 0, None, solved) == (ChainStatus.CONDITIONAL, REASON_NO_CONTROLLER)
 
 
 def test_standing_rules_apply_from_the_top(project):
@@ -2196,6 +2215,55 @@ def test_matching_entry_resolves_the_assumption_of_that_chain_only(project):
     assert back.status is ChainStatus.CONDITIONAL
     assert back.status_reason == REASON_ASSUMPTIONS.format(count=1)
     assert not back.caller_assumptions[0].resolved and back.caller_assumptions[0].resolution is None
+
+
+def test_given_premise_settles_a_chain_whose_controller_is_unknown(project):
+    """6.3절: `미상`인 체인도 주어진 전제가 가정을 모두 풀면 성립하고, 전제가 사라지면 돌아온다."""
+    ids = project.ids
+    here = {"bundle_path": path_of("jni"), "line_start": 5, "line_end": 5}
+
+    def respond(info, default):
+        if info["kind"] == KIND_BUNDLE and ids["header"] in info["assess"]:
+            default["chains"] = [
+                chain_draft(
+                    spec_links(project), controller=UNKNOWN, caller_assumptions=[assumption()]
+                ),
+                # 확인된 호출자로만 풀린 `미상` 체인은 명세가 있어도 조건부로 남는다.
+                chain_draft(
+                    [ids["shared"]],
+                    controller=UNKNOWN,
+                    caller_assumptions=[
+                        assumption(
+                            resolved=True, resolution="확인된 호출자", resolution_evidence=here
+                        )
+                    ],
+                ),
+            ]
+        return default
+
+    assert run_escalate(project, FakeWorker(respond)).stage == "S4"
+    first, second = (chain.id for chain in project.store.list_chains())
+    assert project.store.get_chain(first).status_reason == REASON_ASSUMPTIONS.format(count=1)
+
+    write_spec(project, ENTRY)
+    assert control.sync(project).changed_chains == [first]
+    solved = project.store.get_chain(first)
+    assert (solved.status, solved.status_reason) == (ChainStatus.ESTABLISHED, REASON_GIVEN_PREMISE)
+    assert solved.controller.who.value == "미상"  # 워커가 적은 것은 고치지 않는다
+    assert solved.attacker_standing is AttackerStanding.REPORTABLE
+    other = project.store.get_chain(second)
+    assert (other.status, other.status_reason) == (
+        ChainStatus.CONDITIONAL,
+        REASON_UNKNOWN_CONTROLLER,
+    )
+
+    (project.directory / control.SPEC_FILE).unlink()
+    assert control.sync(project).changed_chains == [first]
+    back = project.store.get_chain(first)
+    assert (back.status, back.status_reason) == (
+        ChainStatus.CONDITIONAL,
+        REASON_ASSUMPTIONS.format(count=1),
+    )
 
 
 def test_given_premise_is_shown_to_the_worker_and_applied_to_its_answer(project):

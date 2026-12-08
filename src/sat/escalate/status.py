@@ -16,6 +16,7 @@ from sat.models.records import (
     Controller,
     ControllerClaim,
     Likelihood,
+    ResolutionKind,
 )
 
 REASON_LOW_GRADE = "빠진 고리는 없으나 발생 가능성이 `{grade}`이다"
@@ -24,6 +25,9 @@ REASON_TRUSTED = "출발 값을 정하는 쪽이 신뢰 주체이다"
 REASON_UNKNOWN_CONTROLLER = "출발 값을 정하는 쪽이 미상이다"
 REASON_ASSUMPTIONS = "풀리지 않은 호출자 가정이 {count}개 남았다"
 REASON_NO_CONTROLLER = "출발 값을 정하는 쪽이 적혀 있지 않다"
+REASON_GIVEN_PREMISE = (
+    "출발 값을 정하는 쪽은 미상으로 적혔으나, 호출자 가정이 주어진 전제로 모두 풀렸다"
+)
 
 
 def unresolved(assumptions: list[CallerAssumption]) -> list[CallerAssumption]:
@@ -54,6 +58,11 @@ def chain_status(
         # 값을 정하는 쪽을 밝히지 않은 체인은 외부인이 정한다고 볼 근거가 없다.
         return ChainStatus.CONDITIONAL, REASON_NO_CONTROLLER
     if controller.who is Controller.UNKNOWN:
+        # `미상`인 체인은 그 모름을 호출자 가정으로도 적는다 (SRF-05). 사용자가 준 전제가 그
+        # 가정을 풀었으면 누가 값을 정하는지에 답이 주어진 것이다. 확인된 호출자로만 풀린
+        # 가정은 값이 전달되는 길을 보였을 뿐 누가 정하는지를 말하지 않으므로 조건부로 둔다.
+        if any(a.resolution is ResolutionKind.GIVEN_PREMISE for a in assumptions):
+            return ChainStatus.ESTABLISHED, REASON_GIVEN_PREMISE
         return ChainStatus.CONDITIONAL, REASON_UNKNOWN_CONTROLLER
     return ChainStatus.ESTABLISHED, None
 
