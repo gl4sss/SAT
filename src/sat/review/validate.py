@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pydantic import ValidationError
 
 from sat.config import Config
+from sat.extract.callgraph import is_pseudo_call
 from sat.models.records import CallCheck, FindingKind, Tier
 from sat.models.worker_io import FindingDraft, ReviewOutput
 from sat.review.chunker import Range, SourceCache
@@ -21,8 +22,9 @@ _CALL_TAIL = re.compile(r"\(.*$")
 _TEMPLATE = re.compile(r"<[^<>]*>")
 # 디컴파일러가 붙인 접두사: 연결용 함수(`j_`), 가져온 심볼(`__imp_`), 앞의 밑줄과 점.
 _PREFIX = re.compile(r"^(?:j_|__imp_|\.)+")
-# 간접 호출로 보는 이름: 지역 변수와 인자(`v12`, `a3`), 반환값 변수.
-_LOCAL = re.compile(r"^(?:v|a)\d+$|^result$")
+# 간접 호출로 보는 이름: 지역 변수와 인자(`v12`, `a3`), 반환값 변수, 주소로만 불리는 전역 칸
+# (`off_725BFD0`). 전역 칸을 거친 호출은 그 칸에 든 함수 포인터를 부르는 것이다.
+_LOCAL = re.compile(r"^(?:v|a)\d+$|^result$|^(?:off|qword|dword|unk)_[0-9A-Fa-f]+$")
 # 비율과 상관없이 빠뜨려도 되는 호출의 수.
 CALL_MISS_ALLOWANCE = 1
 
@@ -56,8 +58,17 @@ def normalize_call(name: str) -> str:
 
 
 def is_indirect(name: str) -> bool:
-    """대조에서 빼는 이름. 지역 변수를 거친 호출은 간접 호출이다."""
+    """대조에서 빼는 이름. 지역 변수나 전역 칸을 거친 호출은 간접 호출이다."""
     return _LOCAL.match(name) is not None
+
+
+def _not_compared(name: str) -> bool:
+    """대조에서 빼는 이름: 간접 호출과, 호출의 꼴로 적혔을 뿐 호출이 아닌 것.
+
+    뽑아 둔 목록에는 호출이 아닌 이름이 섞여 있을 수 있다(예전 방식으로 뽑은 과제). 워커가
+    그것을 적지 않았다고 불합격시키면, 호출을 바르게 적은 응답이 떨어진다.
+    """
+    return is_indirect(name) or is_pseudo_call(name)
 
 
 def _in_ranges(start: int, end: int, ranges: list[Range]) -> bool:
@@ -201,7 +212,7 @@ def check_calls(
     unknown = sorted(name for name in names if not appears(name))
     # 원문에서 뽑은 이름도 같은 꼴로 줄인다. C++ 이름(`std::thread::~thread`)은 워커가 적은 쪽만
     # 줄이면 영영 맞지 않는다.
-    wanted = {normalize_call(name) for name in expected if not is_indirect(name)} - {""}
+    wanted = {normalize_call(name) for name in expected if not _not_compared(name)} - {""}
     missed_count = sum(1 for want in wanted if not any(_same_call(want, name) for name in names))
     missed = missed_count / len(wanted) if wanted else 0.0
     return CallCheck(

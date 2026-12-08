@@ -40,6 +40,7 @@ from sat.extract.callgraph import (
     assign_layers,
     build_call_graph,
     compute_layers,
+    is_pseudo_call,
     native_calls,
     normalize,
 )
@@ -358,6 +359,28 @@ def test_native_calls_skip_the_header_the_declaration_and_keywords():
         "}",
     ]
     assert native_calls(lines, 1, 8) == ["check", "j_.memcpy", "sub_2000"]
+
+
+def test_native_calls_leave_out_what_only_looks_like_a_call():
+    """디컴파일러가 호출의 꼴로 적는 값의 조각, 명령 하나, 벡터 연산은 호출이 아니다."""
+    lines = [
+        "// ==== cast | va 0x1000 | file offset 0x1000 | size 40 ====",
+        "__int64 __fastcall cast(__int64 a1, ...)",
+        "{",
+        "  v4 = *(_QWORD *)(_ReadStatusReg(TPIDR_EL0) + 40);",
+        "  va_start(va, a1);",
+        "  DWORD1(v8) = SHIDWORD(a1);",
+        "  if ( __OFSUB__(v5, 1) || __ldaxr(&dword_10) )",
+        "    __clrex();",
+        "  v9 = vmul_n_f32(vcvtq_f64_f32(v7), 2.0);",
+        "  memset(&v8, 0, 0x28u);",
+        "  if ( v5 ) JUMPOUT(0x1040);",
+        "  return __cxa_atexit(sub_2000, 0, &off_3000);",
+        "}",
+    ]
+    assert native_calls(lines, 1, 13) == ["__cxa_atexit", "memset"]
+    kept = ("__errno", "__strlen_chk", "__init", "vtable_s8x", "va_list_free", "BYTE", "valid_u8z")
+    assert not any(is_pseudo_call(name) for name in kept)
 
 
 def test_names_are_compared_ignoring_the_symbols_the_tools_rewrite():

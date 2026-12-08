@@ -1131,6 +1131,28 @@ def test_indirect_calls_are_left_out_of_the_comparison():
     assert result.passed and result.unknown_calls == []
 
 
+def test_a_slot_called_by_its_address_is_an_indirect_call():
+    """REV-22: 주소로만 불리는 전역 칸을 거친 호출은 그 칸에 든 함수 포인터를 부르는 것이다."""
+    assert all(is_indirect(name) for name in ("off_725BFD0", "qword_74A66F0"))
+    assert not any(is_indirect(name) for name in ("sub_10C0", "off_table", "office_1F"))
+    text = "  off_725BFD0(a1);\n  j_memcpy(v3, a1, 8);"
+    result = check_calls(["memcpy"], ["j_memcpy", "off_725BFD0"], text, 0.0)
+    assert result.passed and result.missed_ratio == 0.0
+
+
+def test_names_that_only_look_like_calls_are_not_counted_as_missed():
+    """REV-22: 예전에 뽑은 목록에 매크로와 내장 연산이 섞여 있어도 그것으로 떨어뜨리지 않는다."""
+    text = "  v4 = _ReadStatusReg(TPIDR_EL0);\n  DWORD1(v8) = DWORD2(a1);\n  memset(&v8, 0, 40);"
+    expected = ["DWORD1", "DWORD2", "_ReadStatusReg", "memset"]
+    result = check_calls(["memset"], expected, text, 0.0)
+    assert result.passed and result.missed_ratio == 0.0
+    # 워커가 그 이름을 적어도 원문에 있으므로 지어낸 호출이 아니다.
+    assert check_calls(["memset", "_ReadStatusReg"], expected, text, 0.0).passed
+    # 진짜 호출을 빠뜨린 것은 여전히 잡는다.
+    missed = check_calls([], ["DWORD1", "_ReadStatusReg", "memset", "free", "strlen"], text, 0.2)
+    assert not missed.passed and missed.missed_ratio == 1.0
+
+
 def test_qualified_native_call_names_are_compared_in_the_same_form():
     """C++ 이름은 원문에서 뽑은 쪽도 줄여서 견준다. 한쪽만 줄이면 항상 빠뜨린 것으로 나온다."""
     text = (

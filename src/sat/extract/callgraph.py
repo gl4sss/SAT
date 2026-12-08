@@ -34,6 +34,23 @@ _C_KEYWORDS = frozenset(
     "__int8 __int16 __int32 __int64 unsigned signed int char void float double bool "
     "LOBYTE HIBYTE LOWORD HIWORD LODWORD HIDWORD BYTE1 BYTE2 BYTE3 COERCE_FLOAT".split()
 )
+# 호출처럼 적히지만 호출이 아닌 이름. 디컴파일러는 값의 한 조각(`DWORD1(x)`, `SHIDWORD(x)`),
+# 넘침과 회전(`__OFSUB__`, `__ROR4__`), 명령 하나(`__ldaxr`, `_ReadStatusReg`), 벡터 연산
+# (`vmul_n_f32`), 가변 인자(`va_arg`), 풀지 못한 분기(`JUMPOUT`)를 함수 호출의 꼴로 적는다.
+_PSEUDO_CALL = re.compile(
+    r"""^(?:
+        S?(?:BYTE|WORD|DWORD|QWORD)\d+            # 값의 n번째 조각
+      | S?(?:LO|HI)(?:BYTE|WORD|DWORD|QWORD)      # 값의 아래쪽과 위쪽
+      | COERCE_\w+                                # 비트를 그대로 둔 형식 바꿈
+      | __[A-Z][A-Z0-9]*__                        # 넘침, 회전, 값 둘을 잇기
+      | JUMPOUT
+      | va_(?:arg|start|end|copy)
+      | _(?:Read|Write)StatusReg
+      | __(?:ldaxr|ldxr|ldaxp|ldxp|stlxr|stxr|stlxp|stxp|clrex|dmb|dsb|isb|break|clz|rbit(?:32|64)?)
+      | v[a-z0-9]+(?:_[a-z]+)*_[sufp](?:8|16|32|64)(?:_[sufp](?:8|16|32|64))?   # NEON 벡터 연산
+    )$""",
+    re.VERBOSE,
+)
 _NON_ALNUM = re.compile(r"[^0-9A-Za-z]")
 # thunk가 thunk를 가리킬 때 따라가는 걸음 수의 상한. 돌고 도는 것을 막는다.
 _THUNK_HOPS = 8
@@ -43,6 +60,11 @@ CALLGRAPH_SCHEME = 3
 META_CALLGRAPH_SCHEME = "callgraph_scheme"
 # 대상의 해시 → 내보낸 함수의 주소(연결용 함수는 가리키는 함수로 접은 것). 경계 코드 선정이 쓴다.
 META_EXPORT_TARGETS = "export_targets"
+
+
+def is_pseudo_call(name: str) -> bool:
+    """디컴파일러가 호출의 꼴로 적었을 뿐 함수를 부르지 않는 이름인지."""
+    return _PSEUDO_CALL.match(name) is not None
 
 
 def native_calls(lines: list[str], start: int, end: int) -> list[str]:
@@ -58,7 +80,7 @@ def native_calls(lines: list[str], start: int, end: int) -> list[str]:
             continue
         for match in _C_CALL.finditer(line):
             name = match.group(1)
-            if name not in _C_KEYWORDS:
+            if name not in _C_KEYWORDS and not is_pseudo_call(name):
                 names.add(name)
     return sorted(names)
 
