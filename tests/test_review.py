@@ -17,7 +17,7 @@ import pytest
 
 from helpers import LIBRARY, SHA, finding_fields, make_native, make_unit
 from sat.config import CONFIG_FILENAME
-from sat.extract.binmap import BIN_MAP_JSON
+from sat.extract.binmap import BIN_MAP_JSON, LANG_C, LANG_IL2CPP
 from sat.models.records import (
     Binary,
     CallCheck,
@@ -946,6 +946,88 @@ def test_disassembly_can_be_attached_to_every_chunk(tmp_path):
         assert "\n00001014  BL              j_memcpy\n" in body  # 줄 번호를 붙이지 않는다
         # 가짜 워커는 덧붙인 디스어셈블리를 단위의 줄로 읽지 않는다.
         assert [n for n, _ in parse_units(prompt)[0][1]] == list(range(1, 12))
+
+
+LANGUAGE_NOTE_TITLE = "## 이 대상의 코드가 만들어진 방식"
+
+
+def with_language(project, language: str) -> None:
+    """대상 바이너리 하나와, 그 작성 언어를 적은 바이너리 지도를 둔다."""
+    project.store.save_binary(
+        Binary(
+            id="B-000001",
+            container_path=LIBRARY,
+            name="libdemo.so",
+            sha256=SHA,
+            size=4096,
+            format="ELF 공유 객체",
+            machine="AArch64",
+            bits=64,
+            big_endian=False,
+            stripped=True,
+            symbol_source="동적 심볼 표",
+        )
+    )
+    entry_ = {
+        "id": "B-000001",
+        "name": "libdemo.so",
+        "format": "ELF 공유 객체",
+        "machine": "AArch64",
+        "bits": 64,
+        "big_endian": False,
+        "symbol_source": "동적 심볼 표",
+        "language": language,
+    }
+    path = project.directory / "evidence" / BIN_MAP_JSON
+    path.write_text(json.dumps({"binaries": [entry_]}, ensure_ascii=False), encoding="utf-8")
+
+
+def test_generated_code_shapes_are_explained_for_il2cpp_targets(project):
+    """IL2CPP가 옮긴 대상에는 생성기가 넣는 모양의 설명을 지침 뒤에 싣는다.
+
+    nexon의 시험 실행에서 부실 코드 발견의 절반가량이 생성기의 모양(늦은 초기화, 형식 검사의
+    `- 8`, 인스턴스 크기에서 16 빼기)을 결함으로 읽은 것이었다.
+    """
+    with_language(project, LANG_IL2CPP)
+    chunk = chunk_of(project, "U-000002")
+    prompt = build_review_prompt(project, chunk.payload(), source_of(project))
+    assert prompt.count(LANGUAGE_NOTE_TITLE) == 1
+    # 지침과 공격 표면 사이에 둔다. 참고 자료나 원문 안이 아니다.
+    place = prompt.index(LANGUAGE_NOTE_TITLE)
+    assert prompt.index("표준 태그") < place < prompt.index("## 선택한 공격 표면")
+    assert place < prompt.index(REFERENCE_OPEN)
+    note = prompt[place : prompt.index("## 선택한 공격 표면")]
+    for words in ("경쟁 조건으로 적지 않는다", "계층 깊이는 1 이상", "decompiler_doubts"):
+        assert words in note
+    # 설명은 기록을 줄이는 범위를 스스로 한정한다.
+    assert "모양에서 벗어난 점" in note and "지침대로 적는다" in note
+
+    payload, _found = cross_payload(project)
+    cross = crosscheck.build_crosscheck_prompt(project, payload, source_of(project))
+    assert cross.count(LANGUAGE_NOTE_TITLE) == 1
+    assert cross.index(LANGUAGE_NOTE_TITLE) < cross.index(REFERENCE_OPEN)
+
+
+def test_other_targets_get_no_language_note(project):
+    """작성 언어가 다르거나 바이너리 지도가 없으면 설명을 싣지 않는다."""
+    chunk = chunk_of(project, "U-000002")
+    assert LANGUAGE_NOTE_TITLE not in build_review_prompt(
+        project, chunk.payload(), source_of(project)
+    )
+    with_language(project, LANG_C)
+    prompt = build_review_prompt(project, chunk.payload(), source_of(project))
+    assert LANGUAGE_NOTE_TITLE not in prompt
+    payload, _found = cross_payload(project)
+    cross = crosscheck.build_crosscheck_prompt(project, payload, source_of(project))
+    assert LANGUAGE_NOTE_TITLE not in cross
+
+
+def test_prompt_version_covers_the_language_notes(monkeypatch):
+    """OPS-04: 작성 언어에 딸린 설명이 바뀌어도 판본이 바뀐다."""
+    before, cross_before = prompt_version(), crosscheck.prompt_version()
+    monkeypatch.setattr("sat.review.prompt.LANGUAGE_NOTES", {})
+    assert prompt_version() != before
+    assert crosscheck.prompt_version() != cross_before
 
 
 def test_prompt_version_changes_with_the_text(monkeypatch):

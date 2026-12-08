@@ -51,7 +51,10 @@ from sat.review.prompt import (
     REFERENCE_OPEN,
     SOURCE_CLOSE,
     SOURCE_OPEN,
+    binaries_of,
     guideline,
+    language_notes,
+    language_notes_text,
 )
 from sat.review.tiers import tier_of
 from sat.review.validate import check_snippet, relocate_snippet
@@ -102,7 +105,7 @@ INSTRUCTIONS = f"""\
 
 def prompt_version() -> str:
     """OPS-04: 프롬프트의 판본."""
-    text = PURPOSE + INSTRUCTIONS + guideline()
+    text = PURPOSE + INSTRUCTIONS + guideline() + language_notes_text()
     return "crosscheck-" + hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
@@ -312,6 +315,7 @@ def build_crosscheck_prompt(project: Project, payload: dict, source: SourceCache
     sections = [
         PURPOSE,
         guideline(),
+        language_notes(project, binaries_of(project, [payload["unit_id"]])),
         "## 참고 자료\n\n" + REFERENCE_OPEN + "\n" + "\n".join(reference) + "\n" + REFERENCE_CLOSE,
         f"## 대상 함수\n\n{payload['unit_id']}: {payload['symbol']} | 주소 범위 "
         f"{payload['va']:#x} ~ {end:#x} (끝은 포함하지 않는다).{window}",
@@ -320,7 +324,7 @@ def build_crosscheck_prompt(project: Project, payload: dict, source: SourceCache
         f"## 디스어셈블리 ({payload['asm_path']})\n\n{SOURCE_OPEN}\n{asm}\n{SOURCE_CLOSE}",
         INSTRUCTIONS,
     ]
-    return "\n\n".join(sections) + "\n"
+    return "\n\n".join(part for part in sections if part) + "\n"
 
 
 # ---------------------------------------------------------------- 검증

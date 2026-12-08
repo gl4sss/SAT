@@ -11,7 +11,7 @@ import json
 from importlib import resources
 
 from sat.attack_surface import ATTACK_SURFACES, focus_text
-from sat.extract.binmap import BIN_MAP_JSON
+from sat.extract.binmap import BIN_MAP_JSON, LANG_IL2CPP
 from sat.project import EVIDENCE_DIR, Project
 from sat.review.chunker import SourceCache
 
@@ -71,9 +71,39 @@ def guideline() -> str:
     )
 
 
+# 작성 언어에 딸린 설명. 코드 생성기가 모든 함수에 넣는 모양을 알려, 그 모양만을 근거로 한
+# 발견이 쌓이는 것을 막는다. 기록 기준(지침)은 그대로이며 그 언어의 대상에만 싣는다.
+LANGUAGE_NOTES = {LANG_IL2CPP: "language_il2cpp.md"}
+
+
+def _language_note(language: str | None) -> str:
+    name = LANGUAGE_NOTES.get(language or "")
+    if name is None:
+        return ""
+    text = resources.files("sat.resources.prompts").joinpath(name).read_text(encoding="utf-8")
+    return text.strip()
+
+
+def language_notes(project: Project, binary_ids: set[str]) -> str:
+    """이 대상 바이너리들의 작성 언어에 딸린 설명. 해당하는 것이 없으면 빈 문자열이다."""
+    languages = sorted(
+        {
+            entry.get("language") or ""
+            for entry in load_bin_map(project).get("binaries", [])
+            if entry["id"] in binary_ids
+        }
+    )
+    return "\n\n".join(note for note in map(_language_note, languages) if note)
+
+
+def language_notes_text() -> str:
+    """판본 계산용: 실을 수 있는 설명 전부."""
+    return "".join(_language_note(language) for language in sorted(LANGUAGE_NOTES))
+
+
 def prompt_version() -> str:
     """OPS-04: 프롬프트의 판본. 문구가 바뀌면 값이 바뀐다."""
-    text = PURPOSE + INSTRUCTIONS + guideline()
+    text = PURPOSE + INSTRUCTIONS + guideline() + language_notes_text()
     text += "".join(focus_text((surface,)) for surface in ATTACK_SURFACES)
     return "review-" + hashlib.sha256(text.encode()).hexdigest()[:12]
 
@@ -263,7 +293,8 @@ def build_review_prompt(project: Project, payload: dict, source: SourceCache) ->
     scope, body = render_units(payload, source)
     unit_ids = [u["unit_id"] for u in payload["units"]]
     candidates = candidate_notes(entry_candidates_of(project, unit_ids))
-    bin_map = bin_map_text(project, limit // 2, binaries_of(project, unit_ids))
+    binary_ids = binaries_of(project, unit_ids)
+    bin_map = bin_map_text(project, limit // 2, binary_ids)
     notes = callee_notes(project, unit_ids, max(limit - len(bin_map) - len(candidates), 0))
     reference = "\n\n".join(
         part
@@ -279,7 +310,10 @@ def build_review_prompt(project: Project, payload: dict, source: SourceCache) ->
         )
         if part
     )
-    sections = [PURPOSE, guideline(), focus_text(project.config.scope.attack_surfaces)]
+    sections = [PURPOSE, guideline()]
+    if notes_on_language := language_notes(project, binary_ids):
+        sections.append(notes_on_language)
+    sections.append(focus_text(project.config.scope.attack_surfaces))
     if reference:
         sections.append(f"## 참고 자료\n\n{REFERENCE_OPEN}\n{reference}\n{REFERENCE_CLOSE}")
     sections.append(f"## 검토 범위\n\n{scope}")
