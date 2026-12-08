@@ -51,6 +51,8 @@ RECHECK_STAGE = "S2-recheck"
 META_RECHECK = "recheck_result"
 META_CROSSCHECK = crosscheck.META_RESULT
 CROSS_STAGE = crosscheck.CROSS_STAGE
+# 교차 확인을 설정으로 꺼서 돌리지 않았을 때의 상태 이름.
+SKIPPED = "건너뜀"
 MAX_PASSES = 8
 META_RUN_ID = "current_run_id"
 META_USAGE = "usage_totals"
@@ -785,6 +787,28 @@ def run_crosscheck(
     return result
 
 
+def skip_crosscheck(project: Project) -> dict:
+    """교차 확인을 돌리지 않고 넘어간다 (`review.crosscheck`가 꺼져 있다).
+
+    확인하지 않은 대상과 발견의 수를 남긴다 (조용히 줄이지 않는다). 앞서 끝난 교차 확인의 결과는
+    그대로 두고 대기 중인 작업도 지우지 않는다. G2의 교차 확인 조건은 채운 것으로 둔다. 단계가
+    S2에 머무는 동안 설정을 켜고 검토를 다시 실행하면 남은 대상을 이어서 본다.
+    """
+    store = project.store
+    result = crosscheck.summary(project) | {
+        "status": SKIPPED,
+        "remaining": crosscheck.pending_targets(project),
+        "unchecked_findings": crosscheck.unchecked_finding_count(project),
+    }
+    previous = store.get_meta(META_CROSSCHECK)
+    with store.transaction():
+        store.set_meta(META_CROSSCHECK, result)
+        store.set_meta(stages.META_CROSSCHECK_DONE, True)
+        if previous != result:
+            store.log_event("crosscheck_skipped", result)
+    return result
+
+
 # ---------------------------------------------------------------- 면제 철회 (OPS-03)
 
 
@@ -1069,7 +1093,10 @@ def run_review(
                 summary.recheck = run_recheck(project, worker, run_id, should_stop)
             # 교차 확인은 재검토가 더한 발견까지 보아야 하므로 재검토 뒤에 한다 (REV-27).
             if stages.read_snapshot(store).recheck_done:
-                summary.crosscheck = run_crosscheck(project, worker, run_id, should_stop)
+                if project.config.review.crosscheck:
+                    summary.crosscheck = run_crosscheck(project, worker, run_id, should_stop)
+                else:
+                    summary.crosscheck = skip_crosscheck(project)
             # 재검토와 교차 확인에서 새로 등록된 발견도 이번 실행의 발견으로 센다.
             summary.findings = (
                 store.scalar(

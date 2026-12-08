@@ -261,6 +261,11 @@ def pending_targets(project: Project) -> int:
     return waiting + fresh
 
 
+def unchecked_finding_count(project: Project) -> int:
+    """교차 확인을 거치지 않은 채 등록되어 있는, 코드 검토의 부실 코드의 수."""
+    return sum(len(ids) for ids in _unchecked_findings(project).values())
+
+
 # ---------------------------------------------------------------- 프롬프트
 
 

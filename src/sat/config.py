@@ -67,6 +67,10 @@ class ReviewConfig(_Section):
     asm_chunk_max_chars: int = Field(default=36_000, ge=1)
     # REV-27: 디스어셈블리를 처음부터 모든 청크에 싣는다. 기본은 교차 확인이며 꺼짐이다.
     attach_asm: bool = False
+    # REV-27: 의사코드에 기댄 판정을 디스어셈블리와 대조하는 교차 확인을 돌린다. 기본은 끔이다.
+    # 대상이 많아(발견이 없어도 의심이나 경고가 붙은 함수는 모두 대상이다) 본 검토보다 호출이
+    # 많이 들 수 있다. 끄면 건너뛴 대상의 수를 기록에 남기고 G2는 교차 확인을 기다리지 않는다.
+    crosscheck: bool = False
     # REV-27: 교차 확인 작업 하나에 싣는 원문(의사코드와 디스어셈블리)의 줄 수 상한.
     crosscheck_max_lines: int = Field(default=1500, ge=1)
     # REV-31: 분류의 갈래를 바꾼다. 분류 이름 → `직접 치명`, `조력`, `그 밖`.

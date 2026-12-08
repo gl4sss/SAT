@@ -350,8 +350,19 @@ def add_other_binary(project) -> None:
     project.store.add_units(units)
 
 
+# 교차 확인은 기본이 끔이다. 교차 확인까지 도는 흐름을 보는 시험은 이 설정으로 켠다.
+CROSSCHECK_ON = "[review]\ncrosscheck = true\n"
+
+
 @pytest.fixture
 def project(tmp_path):
+    with configured(tmp_path, CROSSCHECK_ON) as p:
+        yield p
+
+
+@pytest.fixture
+def plain_project(tmp_path):
+    """설정을 건드리지 않은 프로젝트. 교차 확인이 꺼져 있다."""
     with create_project(tmp_path / "projects", "demo") as p:
         setup_project(p)
         yield p
@@ -2108,7 +2119,7 @@ def test_exemption_can_be_withdrawn_and_the_unit_is_reviewed_again(project):
 
 
 def recheck_project(tmp_path, ratio: float = 1.0, extra: str = ""):
-    return configured(tmp_path, f"[review]\nrecheck_ratio = {ratio}\n{extra}")
+    return configured(tmp_path, f"[review]\ncrosscheck = true\nrecheck_ratio = {ratio}\n{extra}")
 
 
 def recheck_prompts(worker: FakeWorker, project) -> list[str]:
@@ -2641,7 +2652,7 @@ def test_flagged_and_doubted_functions_are_checked_without_findings(tmp_path):
         return default
 
     flags = {"U-000002": ["switch-on-table"], "U-000003": ["warned"], "U-000004": ["warned"]}
-    with configured(tmp_path, "", flags=flags) as p:
+    with configured(tmp_path, CROSSCHECK_ON, flags=flags) as p:
         worker = FakeWorker(respond)
         summary = run_to_completion(p, worker)
         assert summary.stage == "S3" and summary.crosscheck["by_result"] == {}
@@ -2873,6 +2884,49 @@ def test_gate_stays_closed_until_the_crosscheck_is_finished(project):
     assert again.crosscheck["status"] == "완료" and again.stage == "S3"
     assert len(worker.cross_prompts) == 1
     assert stages.gate_g2(stages.read_snapshot(project.store)).open
+
+
+def test_crosscheck_is_skipped_by_default_and_the_skip_is_recorded(plain_project):
+    """REV-27: 교차 확인은 켰을 때만 돈다. 끄면 건너뛴 수를 남기고 G2는 기다리지 않는다."""
+    project = plain_project
+    worker = FakeWorker(memcpy_finding)
+    summary = run_to_completion(project, worker)
+    assert summary.stage == "S3" and worker.cross_prompts == []
+    assert project.queue.list(CROSS_STAGE) == []
+    skipped = summary.crosscheck
+    assert skipped["status"] == "건너뜀" and skipped["work_units"] == 0
+    assert (skipped["remaining"], skipped["unchecked_findings"]) == (1, 1)
+    assert project.store.get_meta(META_CROSSCHECK) == skipped
+    assert events(project, "crosscheck_skipped") == [skipped]
+    assert events(project, "crosscheck_finished") == []
+    assert stages.gate_g2(stages.read_snapshot(project.store)).open
+    (finding_,) = project.store.list_findings()
+    assert finding_.cross_check is None  # 확인한 것으로 꾸미지 않는다
+
+
+def test_turning_the_crosscheck_off_keeps_what_was_done_and_what_was_queued(tmp_path):
+    """끈 채로 다시 실행해도 끝난 결과와 대기 중인 작업은 그대로이고, 켜면 이어서 본다."""
+    root = tmp_path / "projects"
+    with configured(tmp_path, CROSSCHECK_ON) as p:
+        worker = FakeWorker(memcpy_finding)
+        run_review(p, worker)
+        approve_pilot(p)
+        resumed = {"on": False}
+
+        def stop() -> bool:
+            return stages.read_snapshot(p.store).recheck_done and not resumed["on"]
+
+        waiting = run_review(p, worker, should_stop=stop)
+        assert waiting.stage == "S2" and waiting.crosscheck["remaining"] == 1
+        assert [wu.state for wu in p.queue.list(CROSS_STAGE)] == ["pending"]
+        (p.directory / CONFIG_FILENAME).write_text("", encoding="utf-8")
+    with open_project(root, "demo") as p:
+        off = run_review(p, worker)
+        assert off.stage == "S3" and worker.cross_prompts == []
+        assert off.crosscheck["status"] == "건너뜀"
+        assert (off.crosscheck["work_units"], off.crosscheck["remaining"]) == (1, 1)
+        assert [wu.state for wu in p.queue.list(CROSS_STAGE)] == ["pending"]
+        assert len(events(p, "crosscheck_skipped")) == 1
 
 
 def test_gate_needs_both_the_recheck_and_the_crosscheck():

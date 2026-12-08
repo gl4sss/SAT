@@ -128,6 +128,7 @@ def test_extraction_and_scope_defaults():
     assert c.scope.attack_surfaces == ("all",)  # SRF-10
     assert (c.review.asm_chunk_max_lines, c.review.asm_chunk_max_chars) == (600, 36_000)  # REV-04
     assert (c.review.attach_asm, c.review.crosscheck_max_lines) == (False, 1500)  # REV-27
+    assert c.review.crosscheck is False  # REV-27: 교차 확인은 켰을 때만 돈다
     assert c.review.tier_overrides == {}  # REV-31
     assert c.escalate.reportable_attackers == DEFAULT_REPORTABLE_ATTACKERS  # SRF-17
     assert c.escalate.trusted_parties == DEFAULT_TRUSTED_PARTIES  # SRF-06

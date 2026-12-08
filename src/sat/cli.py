@@ -114,6 +114,21 @@ def list_command(root: RootOption = None) -> None:
         )
 
 
+def _cross_line(cross: dict) -> str:
+    """교차 확인의 결과를 한 줄로 적는다. 설정으로 꺼서 건너뛴 것은 그 수를 밝힌다."""
+    results = ", ".join(f"{k} {v:,}건" for k, v in sorted(cross["by_result"].items()))
+    line = (
+        f"교차 확인: 작업 {cross['done']:,}/{cross['work_units']:,}개 완료, "
+        f"끝내 실패 {cross['failed']:,}개" + (f" ({results})" if results else "")
+    )
+    if cross.get("status") == "건너뜀":
+        line += (
+            f"\n  설정(review.crosscheck)이 꺼져 있어 건너뛰었다: 확인하지 않은 대상 "
+            f"{cross['remaining']:,}개, 그 가운데 등록된 발견 {cross['unchecked_findings']:,}건"
+        )
+    return line
+
+
 @app.command(name="status")
 def status_command(name: str, root: RootOption = None) -> None:
     """프로젝트의 단계, 게이트, 커버리지를 보여 준다."""
@@ -152,11 +167,7 @@ def status_command(name: str, root: RootOption = None) -> None:
                 f"미탐률 {entry['miss_rate']:.1%}"
             )
     if cross:
-        results = ", ".join(f"{k} {v:,}건" for k, v in sorted(cross["by_result"].items()))
-        typer.echo(
-            f"교차 확인: 작업 {cross['done']:,}/{cross['work_units']:,}개 완료, "
-            f"끝내 실패 {cross['failed']:,}개" + (f" ({results})" if results else "")
-        )
+        typer.echo(_cross_line(cross))
     if escalation and escalation.get("finished"):
         typer.echo(
             f"취약점 키우기 탐색: 종료 ({escalation['reason']}, {escalation['round']}라운드)"
@@ -547,12 +558,7 @@ def review(
             kinds = ", ".join(recheck["full_recheck_kinds"])
             typer.echo(f"  미탐률이 기준을 넘어 전체를 다시 검토한 종류: {kinds}")
     if summary.crosscheck is not None:
-        cross = summary.crosscheck
-        results = ", ".join(f"{k} {v:,}건" for k, v in sorted(cross["by_result"].items()))
-        typer.echo(
-            f"교차 확인: 작업 {cross['done']:,}/{cross['work_units']:,}개 완료, "
-            f"끝내 실패 {cross['failed']:,}개" + (f" ({results})" if results else "")
-        )
+        typer.echo(_cross_line(summary.crosscheck))
     typer.echo(f"커버리지: {cov.percent:.1f}% (완료 {cov.done_units} / 전체 {cov.total_units})")
     if usage:
         typer.echo(_usage_line(usage))
