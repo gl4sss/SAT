@@ -642,6 +642,57 @@ def _escalate_payloads(project: Project, records: list[EscalationRecord], all_un
     return _escalate_targets(project, targets, all_units)
 
 
+def _lost_escalations(project: Project, all_units) -> set[str]:
+    """결과가 버려진 영향 확대의 작업 단위.
+
+    앞선 판은 응답이 대상 체인을 다시 적으면서 `replaces`를 비우면 그 체인을 "같은 고리의 체인이
+    이미 있다"로 보고 버렸다. 기록에는 대상이 고쳐 쓴 체인이 아니라 합쳐진 체인으로 남는다. 그런
+    작업은 확대를 해 본 것으로 치지 않는다.
+    """
+    done = {
+        wu.id: wu.payload["chain_id"]
+        for wu in all_units
+        if wu.payload["kind"] == KIND_ESCALATE and wu.state == DONE
+    }
+    return {
+        record.work_unit_id
+        for record in _records(project, sorted(done))
+        if done[record.work_unit_id] in record.merged_chain_ids
+        and done[record.work_unit_id] not in record.replaced_chain_ids
+    }
+
+
+def remember_lost(project: Project) -> list[str]:
+    """결과가 버려진 영향 확대의 체인을 다시 확대할 것으로 적어 둔다. 그 체인의 ID를 준다.
+
+    체인이 그 뒤로 바뀌었거나 같은 체인을 다시 확대한 결과가 남아 있으면 다시 하지 않는다.
+    """
+    store = project.store
+    all_units = project.queue.list(STAGE)
+    lost = _lost_escalations(project, all_units)
+    if not lost:
+        return []
+    kept = {
+        (wu.payload["chain_id"], wu.payload["chain_version"])
+        for wu in all_units
+        if wu.payload["kind"] == KIND_ESCALATE and wu.id not in lost
+    }
+    again = set()
+    for wu in all_units:
+        if wu.id not in lost:
+            continue
+        chain = store.get_chain(wu.payload["chain_id"])
+        pair = (wu.payload["chain_id"], wu.payload["chain_version"])
+        if chain is not None and pair not in kept and pair[1] == chain_version(chain):
+            again.add(chain.id)
+    waiting = set(store.get_meta(META_REJUDGED, []))
+    fresh = sorted(again - waiting)
+    if fresh:
+        store.set_meta(META_REJUDGED, sorted(waiting | again))
+        store.log_event("escalate_lost_found", {"chains": fresh})
+    return sorted(again)
+
+
 def _escalate_targets(project: Project, targets: set[str], all_units) -> list:
     """ESC-08: 영향을 따로 키워 볼 체인. 돌려주는 것은 (작업 내용 또는 None, 체인 ID)의 목록이다.
 
@@ -652,10 +703,11 @@ def _escalate_targets(project: Project, targets: set[str], all_units) -> list:
     """
     store = project.store
     limit = project.config.escalate.escalate_max_per_round
+    lost = _lost_escalations(project, all_units)
     tried = {
         (wu.payload["chain_id"], wu.payload["chain_version"])
         for wu in all_units
-        if wu.payload["kind"] == KIND_ESCALATE
+        if wu.payload["kind"] == KIND_ESCALATE and wu.id not in lost
     }
     escalated = [
         frozenset(wu.payload["finding_ids"])
@@ -1173,6 +1225,7 @@ def run_escalate(
         # 판정할 체인이 생기면 이 단계로 되돌아온다. 없으면 한 일이 없다.
         spec = control.sync(project)
         remember_rejudged(project, spec)
+        remember_lost(project)
         summary.control_problems = list(spec.problems or [])
         sync_policy(project)
         established = {chain.id for chain in store.list_chains(ChainStatus.ESTABLISHED)}
@@ -1216,6 +1269,7 @@ def run_escalate(
     # 체인의 가정, 상태, 공격자 구분에 먼저 반영한다. SRF-15: 범위 문서도 다시 맞춘다.
     spec = control.sync(project)
     remember_rejudged(project, spec)
+    remember_lost(project)
     summary.control_problems = list(spec.problems or [])
     sync_policy(project)
 

@@ -1623,6 +1623,69 @@ def test_chain_is_registered_and_the_gate_opens(project):
     assert summary.control_problems == []
 
 
+ATTEMPT = {
+    "direction": "주소 누출과 결합해 코드 실행으로",
+    "result": "실패",
+    "failure_reason": "주소를 알아낼 프리미티브가 없다",
+}
+
+
+def forgetful_expansion(project):
+    """영향 확대에서 대상 체인을 다시 적으면서 `replaces`를 비우는 응답."""
+    ids = project.ids
+
+    def respond(info, default):
+        if info["kind"] == KIND_BUNDLE and ids["header"] in info["assess"]:
+            default["chains"] = [chain_draft(spec_links(project))]
+        if info["kind"] == KIND_ESCALATE:
+            default["chains"] = [chain_draft(spec_links(project), escalation_attempts=[ATTEMPT])]
+        return default
+
+    return respond
+
+
+def test_expansion_that_forgets_replaces_still_lands_on_its_chain(project):
+    """ESC-08: 대상 체인을 같은 고리로 다시 적었으면 `replaces`가 비어도 대상을 고쳐 쓴 것이다."""
+    worker = FakeWorker(forgetful_expansion(project))
+    assert run_escalate(project, worker).stage == "S4"
+    assert worker.kinds() == [KIND_BUNDLE] * 2 + [KIND_ESCALATE]
+    (chain,) = project.store.list_chains()
+    assert chain.status is ChainStatus.ESTABLISHED
+    assert [a.failure_reason for a in chain.escalation_attempts] == [ATTEMPT["failure_reason"]]
+    record = record_of(project, "S3-000003")
+    assert record.replaced_chain_ids == [chain.id] and record.merged_chain_ids == []
+    # 버려진 것이 없으므로 다시 불러도 할 일이 없다.
+    again = FakeWorker()
+    assert run_escalate(project, again).status == "해당 없음" and again.calls == []
+
+
+def test_expansion_whose_result_was_dropped_is_done_again(project):
+    """앞선 판이 버린 영향 확대(대상이 합쳐진 체인으로만 남은 기록)는 한 번 더 한다."""
+    assert run_escalate(project, FakeWorker(spec_chain(project))).stage == "S4"
+    (chain,) = project.store.list_chains()
+    # 앞선 판이 남긴 꼴로 되돌린다. 체인에는 시도가 적히지 않았고 기록에는 합쳐졌다고만 남았다.
+    lost = record_of(project, "S3-000003").model_copy(
+        update={"replaced_chain_ids": [], "merged_chain_ids": [chain.id]}
+    )
+    project.store.execute(
+        "UPDATE escalations SET data = ? WHERE work_unit_id = ?",
+        [lost.model_dump_json(), "S3-000003"],
+    )
+    project.store.save_chain(chain.model_copy(update={"escalation_attempts": []}))
+
+    worker = FakeWorker(forgetful_expansion(project))
+    summary = run_escalate(project, worker)
+    assert worker.kinds() == [KIND_ESCALATE] and worker.calls[0]["chain_id"] == chain.id
+    assert events(project, "escalate_lost_found") == [{"chains": [chain.id]}]
+    assert len(project.store.get_chain(chain.id).escalation_attempts) == 1
+    assert record_of(project, "S3-000004").replaced_chain_ids == [chain.id]
+    assert summary.stage == "S4"
+    # 다시 한 결과가 남았으므로 되풀이하지 않는다.
+    again = FakeWorker()
+    assert run_escalate(project, again).status == "해당 없음" and again.calls == []
+    assert len(events(project, "escalate_lost_found")) == 1
+
+
 def test_unresolved_caller_assumption_makes_the_chain_conditional(project):
     """6.3절, ESC-08: 가정이 남았거나 값을 정하는 쪽이 `미상`이면 조건부이고, 확대하지 않는다."""
     ids = project.ids

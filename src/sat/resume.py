@@ -34,6 +34,7 @@ EVENT_NAMES = {
     "recheck_skipped": "표본 재검토를 건너뜀",
     "worker_call_failed": "워커 호출이 실패함",
     "escalate_finished": "취약점 키우기의 탐색이 끝남",
+    "escalate_lost_found": "결과가 버려진 영향 확대를 다시 계획함",
     "triage_finished": "부실 코드의 선별 평가가 끝남",
     "escalate_rejected": "취약점 키우기의 응답이 검증에 불합격함",
     "escalate_skipped": "탐색 작업을 건너뜀",

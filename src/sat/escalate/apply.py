@@ -204,6 +204,7 @@ def apply_escalation(
     open_links: list[OpenMissingLink] = []
     index_to_id: dict[int, str] = {}
     changed = bool(created_findings)
+    rewritten = any(draft.replaces for draft in output.chains)
 
     for index, draft in enumerate(output.chains):
         extras = check.extras.get(index) or ChainExtras()
@@ -222,6 +223,14 @@ def apply_escalation(
         missing = [to_missing(m) for m in output.missing_links if m.chain_index == index]
         key = tuple(link.finding_id for link in links)
         replaces = draft.replaces
+        if not rewritten and payload["kind"] == KIND_ESCALATE and target:
+            # 영향 확대의 응답이 대상 체인을 같은 고리로 다시 적고 `replaces`만 비운 것이다.
+            # 그대로 두면 아래에서 "같은 고리의 체인이 이미 있다"로 버려져, 시도한 내역과 고친
+            # 등급이 남지 않는다. 대상을 고쳐 쓴 것으로 받는다.
+            aimed = store.get_chain(target)
+            if aimed is not None and key == tuple(link.finding_id for link in aimed.links):
+                replaces = target
+                rewritten = True
         # ESC-26, SRF-17: 상태와 공격자 구분은 워커가 적은 필드로 여기서 정한다.
         status, reason = chain_status(
             draft.likelihood.grade, len(missing), draft.controller, extras.assumptions
