@@ -30,7 +30,7 @@ import json
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
 
-from sat.escalate.control import normalize_function
+from sat.escalate.funcnames import FunctionNames
 from sat.extract.entrypoints import (
     KIND_EXPORT,
     KIND_INIT,
@@ -411,47 +411,18 @@ def trace_function(graph: Graph, start: str, limits: Limits, near=None) -> dict:
 
 
 class FunctionIndex:
-    """가정에 적힌 함수 이름이나 주소를 단위로 푼다."""
+    """가정에 적힌 함수 이름이나 주소를 단위로 푼다.
+
+    저장된 식별자, 풀어 쓴 C++ 이름, 그 뒤쪽 어느 것으로 적혀 있어도 찾는다 (`funcnames`).
+    """
 
     def __init__(self, project: Project) -> None:
-        self.by_name: dict[str, list[str]] = defaultdict(list)
-        self.by_address: dict[int, list[str]] = defaultdict(list)
-        rows = project.store.query(
-            "SELECT unit_id, json_extract(data, '$.symbol') AS symbol, "
-            "json_extract(data, '$.flags') AS flags, "
-            "json_extract(data, '$.native.virtual_address') AS va FROM units "
-            "WHERE json_extract(data, '$.kind') = ? ORDER BY unit_id",
-            [UnitKind.NATIVE_FUNCTION],
-        )
-        thunks: dict[str, list[str]] = defaultdict(list)
-        for row in rows:
-            name = normalize_function(row["symbol"].split("@", 1)[0])
-            # 연결용 함수는 가리키는 함수와 이름이 같다(`.name`). 가리키는 함수가 있으면 그쪽이다.
-            if FLAG_THUNK in json.loads(row["flags"] or "[]"):
-                thunks[name].append(row["unit_id"])
-            else:
-                self.by_name[name].append(row["unit_id"])
-            if row["va"] is not None:
-                self.by_address[row["va"]].append(row["unit_id"])
-        for name, found in thunks.items():
-            if name not in self.by_name:
-                self.by_name[name] = found
+        self.names = FunctionNames(project)
 
     def find(self, wanted: str) -> tuple[str | None, str | None]:
         """(단위 ID, 찾지 못한 사유)."""
-        wanted = wanted.strip().strip("`")
-        if wanted.lower().startswith("0x"):
-            try:
-                found = self.by_address.get(int(wanted, 16), [])
-            except ValueError:
-                return None, f"함수의 주소를 읽을 수 없다: {wanted}"
-        else:
-            found = self.by_name.get(normalize_function(wanted.split("@", 1)[0]), [])
-        if not found:
-            return None, f"그런 함수가 없다: {wanted}"
-        if len(found) > 1:
-            return None, f"이름이 `{wanted}`인 함수가 {len(found)}개 있다. 주소로 적어야 가린다"
-        return found[0], None
+        function, problem = self.names.find(wanted)
+        return (function.unit_id, None) if function is not None else (None, problem)
 
 
 def select_chains(project: Project, chain_ids: list[str] | None = None) -> list[Chain]:

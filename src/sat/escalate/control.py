@@ -27,6 +27,7 @@ from dataclasses import asdict, dataclass
 
 from sat.config import ATTACKER_MODELS
 from sat.escalate import status as status_rules
+from sat.escalate.funcnames import FunctionNames, normalize_function
 from sat.models.records import CallerAssumption, Chain, ChainStatus, ResolutionKind
 from sat.project import EVIDENCE_DIR, Project
 
@@ -54,6 +55,9 @@ class ControlEntry:
     attacker: str
     constraint: str | None = None
     note: str | None = None
+    # 이 함수 하나만 가리키는 이름들 (견줄 수 있는 꼴). 호출자 가정에 적힌 이름과 견준다.
+    # 워커는 의사코드에 보이는 풀어 쓴 이름으로 적고, 저장된 식별자는 맹글링된 기호이다.
+    names: tuple[str, ...] = ()
 
     def describe(self) -> str:
         text = f"{self.binary} {self.function}의 {self.position}: {self.attacker}"
@@ -75,12 +79,6 @@ def normalize_position(text: str) -> str | None:
     if text == _EXTERNAL:
         return _EXTERNAL
     return None
-
-
-def normalize_function(name: str) -> str:
-    """함수 이름을 견줄 수 있는 꼴로 맞춘다. 인자 목록과 앞의 밑줄을 뗀다."""
-    name = name.strip().strip("`").split("(", 1)[0].strip()
-    return name.lstrip("_.")
 
 
 def parameter_count(prototype: str) -> int | None:
@@ -127,32 +125,15 @@ def _find_binary(binaries, wanted: str):
     return matches[0] if len(matches) == 1 else None
 
 
-def _find_function(project: Project, binary, wanted: str) -> tuple[str, str, int] | str:
-    """(단위 ID, 이름, 주소) 또는 거부 사유."""
-    store = project.store
-    wanted = wanted.strip()
-    rows = store.query(
-        "SELECT unit_id, json_extract(data, '$.symbol') AS symbol, "
-        "json_extract(data, '$.native.virtual_address') AS va FROM units "
-        "WHERE json_extract(data, '$.native.binary_sha256') = ? "
-        "AND json_extract(data, '$.native.source_kind') != '데이터' ORDER BY unit_id",
-        [binary.sha256],
-    )
-    if wanted.lower().startswith("0x"):
-        try:
-            address = int(wanted, 16)
-        except ValueError:
-            return f"함수의 주소를 읽을 수 없다: {wanted}"
-        found = [row for row in rows if row["va"] == address]
-    else:
-        name = normalize_function(wanted)
-        found = [row for row in rows if normalize_function(row["symbol"]) == name]
-    if not found:
-        return f"`{binary.name}`에 그런 함수가 없다: {wanted}"
-    if len(found) > 1:
-        return f"`{binary.name}`에 이름이 `{wanted}`인 함수가 {len(found)}개 있다. 주소로 적는다"
-    row = found[0]
-    return row["unit_id"], row["symbol"], row["va"]
+def _find_function(names: FunctionNames, binary, wanted: str):
+    """찾은 함수 또는 거부 사유.
+
+    이름은 저장된 식별자, 풀어 쓴 C++ 이름, 그 뒤쪽 어느 것으로 적어도 된다 (`funcnames`).
+    """
+    function, problem = names.find(wanted, binary.sha256)
+    if function is None:
+        return problem if problem.startswith("함수의 주소") else f"`{binary.name}`에 {problem}"
+    return function
 
 
 def load_spec(project: Project) -> tuple[list[ControlEntry], list[str]]:
@@ -170,6 +151,8 @@ def load_spec(project: Project) -> tuple[list[ControlEntry], list[str]]:
     binaries = project.store.list_binaries()
     entries: list[ControlEntry] = []
     problems: list[str] = []
+    # 큰 대상에서는 이름을 모으는 데 몇 초가 걸린다. 명세에 항목이 있을 때만 만든다.
+    names = FunctionNames(project) if items else None
     for number, item in enumerate(items, start=1):
         where = f"{number}번째 항목"
         if not isinstance(item, dict):
@@ -185,11 +168,11 @@ def load_spec(project: Project) -> tuple[list[ControlEntry], list[str]]:
         if binary is None:
             problems.append(f"{where}: 그런 대상 바이너리가 없다: {item['binary']}")
             continue
-        found = _find_function(project, binary, str(item["function"]))
+        found = _find_function(names, binary, str(item["function"]))
         if isinstance(found, str):
             problems.append(f"{where}: {found}")
             continue
-        unit_id, symbol, address = found
+        unit_id, symbol, address = found.unit_id, found.display, found.address
         position = normalize_position(str(item["position"]))
         if position is None:
             problems.append(
@@ -223,6 +206,7 @@ def load_spec(project: Project) -> tuple[list[ControlEntry], list[str]]:
                 attacker=attacker,
                 constraint=str(item["constraint"]).strip() if item.get("constraint") else None,
                 note=str(item["note"]).strip() if item.get("note") else None,
+                names=tuple(names.names_of(unit_id)),
             )
         )
     return entries, problems
@@ -247,11 +231,8 @@ def match(assumption: CallerAssumption, entries: list[ControlEntry]) -> ControlE
         except ValueError:
             address = None
     for entry in entries:
-        same = (
-            entry.address == address
-            if address is not None
-            else (normalize_function(entry.function) == name)
-        )
+        known = set(entry.names) or {normalize_function(entry.function)}
+        same = entry.address == address if address is not None else name in known
         if same and entry.position == position:
             return entry
     return None
@@ -406,4 +387,7 @@ def sync(project: Project) -> ControlSummary:
 def entries_from_meta(project: Project) -> list[ControlEntry]:
     """마지막으로 받아들인 명세 항목. 프롬프트와 검증이 쓴다."""
     data = project.store.get_meta(META_SPEC, {})
-    return [ControlEntry(**entry) for entry in data.get("entries", [])]
+    return [
+        ControlEntry(**(entry | {"names": tuple(entry.get("names", ()))}))
+        for entry in data.get("entries", [])
+    ]
