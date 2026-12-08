@@ -776,6 +776,66 @@ def chains(name: str, root: RootOption = None) -> None:
 
 
 @app.command()
+def trace(
+    name: str,
+    chain: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--chain", help="추적할 체인의 ID. 여러 번 줄 수 있다. 없으면 조건부 체인 모두이다."
+        ),
+    ] = None,
+    up: Annotated[
+        int, typer.Option("--up", min=1, help="호출자 쪽으로 거슬러 올라가는 걸음 수.")
+    ] = 6,
+    down: Annotated[
+        int,
+        typer.Option(
+            "--down", min=0, help="만난 호출자에서 입력을 읽는 함수까지 내려가는 걸음 수."
+        ),
+    ] = 2,
+    max_nodes: Annotated[
+        int, typer.Option("--max-nodes", min=1, help="가정 하나에서 보는 단위의 수.")
+    ] = 20000,
+    table_slots: Annotated[
+        int, typer.Option("--table-slots", min=0, help="이보다 칸이 많은 표는 건너지 않는다.")
+    ] = 64,
+    paths: Annotated[int, typer.Option("--paths", min=1, help="종류마다 적는 경로의 수.")] = 5,
+    detail: Annotated[
+        bool, typer.Option("--detail", help="입력을 읽는 함수까지의 경로를 모두 보인다.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="결과를 JSON으로 낸다.")] = False,
+    root: RootOption = None,
+) -> None:
+    """조건부 체인의 호출자 가정을 호출 관계에서 거슬러 올라가 진입 경로의 후보를 찾는다.
+
+    모델을 부르지 않고 체인의 상태를 바꾸지 않는다. 경로는 후보이며, 값이 그 경로로 전달되는지는
+    보지 않는다.
+    """
+    from sat.escalate import entrytrace
+
+    limits = entrytrace.Limits(
+        up=up, down=down, max_nodes=max_nodes, table_slots=table_slots, paths=paths
+    )
+    try:
+        with open_project(projects_root(root), name) as project:
+            try:
+                selected = entrytrace.select_chains(project, chain)
+            except KeyError as exc:
+                raise _fail(f"그런 체인이 없다: {exc.args[0]}") from exc
+            if not selected:
+                typer.echo("조건부 체인이 없다.")
+                return
+            result = entrytrace.trace_chains(project, selected, limits)
+    except (ProjectError, ConfigError, AlreadyRunning) as exc:
+        raise _fail(str(exc)) from exc
+    if as_json:
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+        return
+    for line in entrytrace.describe(result, detail=detail):
+        typer.echo(line)
+
+
+@app.command()
 def reject(
     name: str,
     finding_id: str,
