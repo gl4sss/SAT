@@ -97,6 +97,8 @@ ROUND_FOCUS = 90
 
 # 범위 판정만 다시 하는 작업도 탐색의 라운드와 섞이지 않게 따로 둔다 (SRF-15).
 ROUND_POLICY = 80
+# 사용자가 지정해 한 번 더 돌리는 묶음 작업도 탐색의 라운드와 섞이지 않게 따로 둔다.
+ROUND_AGAIN = 95
 POLICY_BATCH = 10
 META_POLICY_SEEN = "escalate_policy_seen"
 META_BUNDLE_PLAN = "escalate_bundle_plan"
@@ -162,6 +164,7 @@ class EscalateSummary:
     stage: str = "S3"
     # ESC-23: 지정한 체인마다의 결과. 체인 ID, 앞뒤의 상태와 등급, 끝났는지, 실패한 사유.
     focus: list[dict] = field(default_factory=list)
+    again: list[dict] = field(default_factory=list)
     # ESC-28: 묶음 계획. 묶음의 수, 발견 하나가 실린 평균 횟수, 예상 작업 수.
     bundle_plan: dict | None = None
     # CTX-05: 통제 인자 명세에서 거부한 항목의 사유.
@@ -1575,6 +1578,168 @@ def run_focus(
         # 체인이 바뀌었으면 보고서를 다시 쓴다. 끝난 프로젝트는 보고서 단계로 되돌린다. 지정하지
         # 않은 체인이 명세나 문맥 때문에 바뀐 것도 같다. 그 체인의 재평가와 확대는
         # `sat escalate`가 이 단계로 되돌아와 한다.
+        _back_to_report(project)
+    summary.stage = stages.read_snapshot(store).stage
+    return summary
+
+
+def check_again(project: Project, unit_ids: list[str]) -> list[WorkUnit]:
+    """지정한 ID가 모두 한 번 더 돌릴 수 있는 묶음 작업인지 본다. 하나라도 아니면 하지 않는다."""
+    if not unit_ids:
+        raise EscalateError("작업 단위의 ID를 하나 이상 주어야 한다")
+    units: list[WorkUnit] = []
+    problems: list[str] = []
+    known = {wu.id: wu for wu in project.queue.list(STAGE)}
+    for unit_id in dict.fromkeys(unit_ids):
+        wu = known.get(unit_id)
+        if wu is None:
+            problems.append(f"{unit_id}: 취약점 키우기의 작업 단위가 아니다")
+        elif wu.payload["kind"] != KIND_BUNDLE:
+            problems.append(
+                f"{unit_id}: 묶음 작업이 아니다 ({wu.payload['kind']}). 체인에 걸린 작업은 "
+                "`--chain`으로 그 체인을 지정한다"
+            )
+        elif wu.state not in (DONE, RETIRED):
+            problems.append(f"{unit_id}: 아직 끝나지 않은 작업이다 ({wu.state})")
+        elif not _registered(project, wu.payload["finding_ids"])[0]:
+            problems.append(f"{unit_id}: 실린 발견이 모두 조합에서 빠졌다")
+        else:
+            units.append(wu)
+    if problems:
+        raise EscalateError("\n".join(problems))
+    return units
+
+
+def plan_again(project: Project, unit_ids: list[str]) -> dict[str, str]:
+    """지정한 묶음 작업을 같은 내용으로 한 번 더 계획한다. 본래 작업의 ID → 새 작업의 ID.
+
+    반복 실패로 둘로 나뉘어 끝난 묶음을 나누지 않은 꼴로 다시 맡기려는 것이다. 본래 작업과 그
+    결과는 그대로 둔다. 같은 작업을 다시 돌리는 것이 이미 대기 중이면 그것을 쓴다. 그 사이
+    조합에서 빠진 발견은 싣지 않는다.
+    """
+    waiting = {
+        wu.payload["again_of"]: wu.id
+        for state in (PENDING, RUNNING)
+        for wu in project.queue.list(STAGE, state)
+        if wu.payload.get("again_of")
+    }
+    units: dict[str, str] = {}
+    payloads = []
+    for wu in check_again(project, unit_ids):
+        if wu.id in waiting:
+            units[wu.id] = waiting[wu.id]
+            continue
+        kept, _ = _registered(project, wu.payload["finding_ids"])
+        members = set(kept)
+        payloads.append(
+            {
+                **wu.payload,
+                "finding_ids": kept,
+                "assess_ids": [fid for fid in wu.payload.get("assess_ids", []) if fid in members],
+                "candidates": [
+                    c
+                    for c in wu.payload.get("candidates", [])
+                    if c["from"] in members and c["to"] in members
+                ],
+                "again_of": wu.id,
+            }
+        )
+    created = _plan(project, payloads, ROUND_AGAIN)
+    for payload, unit_id in zip(payloads, created, strict=True):
+        units[payload["again_of"]] = unit_id
+    return units
+
+
+def run_again(
+    project: Project,
+    worker: Worker,
+    unit_ids: list[str],
+    *,
+    codex_cli_version: str | None = None,
+    codex_config: str | None = None,
+    should_stop: Callable[[], bool] = lambda: False,
+) -> EscalateSummary:
+    """사용자가 ID로 지정한, 끝났거나 닫힌 묶음 작업을 같은 내용으로 한 번 더 돌린다.
+
+    탐색의 라운드와 종료 조건은 건드리지 않는다. 멈춘 뒤 같은 ID로 다시 부르면 이어서 한다.
+    시도를 다 쓰면 나누지 않고 닫는다. 그 뒤 같은 ID로 부르면 처음부터 새로 돌린다.
+    새로 성립한 체인의 영향 확대는 하지 않고 적어만 둔다. 옵션 없는 `sat escalate`가 한다.
+    """
+    store = project.store
+    queue = project.queue
+    summary = EscalateSummary()
+    snapshot = stages.read_snapshot(store)
+    summary.stage = snapshot.stage
+    summary.round = load_state(project)["round"]
+    if snapshot.stage in (stages.Stage.S1, stages.Stage.S2):
+        gate = stages.current_gate(snapshot)
+        summary.status = "시작할 수 없음"
+        summary.message = "앞 단계가 끝나지 않았다: " + "; ".join(gate.reasons)
+        return summary
+    check_again(project, unit_ids)
+
+    queue.recover()  # OPS-09
+    worker = stage_worker(worker, STAGE)
+    run_id = start_run(project, codex_cli_version, codex_config, prompt_version(), STAGE)
+    error = preflight(project, worker)
+    if error is not None:
+        _preflight_request(project, error)
+        summary.status = "도구 문제"
+        summary.message = error
+        return summary
+
+    spec = control.sync(project)
+    remember_rejudged(project, spec)
+    summary.control_problems = list(spec.problems or [])
+    units = plan_again(project, unit_ids)
+    summary.planned = len(units)
+    if ROUND_AGAIN in queue.pending_rounds(STAGE) and not (should_stop() or over_budget(project)):
+        stats = _process(project, worker, run_id=run_id, should_stop=should_stop, round=ROUND_AGAIN)
+        summary.completed += stats.completed
+        summary.failed_attempts += stats.failed_attempts
+    # 시도를 다 쓴 작업은 나누지 않고 닫는다. 나눈 꼴은 본래 작업이 실패했을 때 이미 돌았다.
+    for wu in queue.list(STAGE, FAILED):
+        if wu.payload.get("again_of") in units:
+            queue.retire(wu.id, f"다시 돌렸으나 거듭 실패. 마지막 오류: {wu.last_error}")
+            store.log_event(
+                "escalate_skipped",
+                {"work_unit": wu.id, "kind": wu.payload["kind"], "error": wu.last_error},
+            )
+    refresh_gate_meta(project)
+
+    changed = False
+    established: set[str] = set()
+    for origin, unit_id in units.items():
+        wu = queue.get(unit_id)
+        done = wu.state == DONE
+        waiting = wu.state in (PENDING, RUNNING)
+        record = _records(project, [unit_id])[0] if done else None
+        if record is not None:
+            changed = changed or record.changed
+            for chain_id in [*record.chain_ids, *record.replaced_chain_ids]:
+                chain = store.get_chain(chain_id)
+                if chain is not None and chain.status is ChainStatus.ESTABLISHED:
+                    established.add(chain_id)
+        summary.again.append(
+            {
+                "origin": origin,
+                "work_unit": unit_id,
+                "state": "완료" if done else "남음" if waiting else "실패",
+                "new_chains": list(record.chain_ids) if record else [],
+                "replaced_chains": list(record.replaced_chain_ids) if record else [],
+                "merged_chains": list(record.merged_chain_ids) if record else [],
+                "new_findings": list(record.new_finding_ids) if record else [],
+                "error": None if done or waiting else wu.last_error,
+            }
+        )
+    left = sum(1 for item in summary.again if item["state"] == "남음")
+    if left:
+        summary.status = "한도 도달" if over_budget(project) else "일시 정지"
+        summary.message = f"끝나지 않은 작업이 {left}건 있다. 같은 명령을 다시 실행하면 이어서 한다"
+    if established:
+        # 뒤늦게 성립한 체인으로 적어 둔다. 옵션 없는 `sat escalate`가 영향 확대를 한다 (ESC-08).
+        store.set_meta(META_REJUDGED, sorted(established | set(store.get_meta(META_REJUDGED, []))))
+    if changed or spec.changed_chains or spec.reevaluate:
         _back_to_report(project)
     summary.stage = stages.read_snapshot(store).stage
     return summary

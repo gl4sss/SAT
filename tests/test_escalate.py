@@ -63,6 +63,7 @@ from sat.escalate.run import (
     plan_focus,
     reject_finding,
     restore_finding,
+    run_again,
     run_escalate,
     run_focus,
 )
@@ -1684,6 +1685,79 @@ def test_expansion_whose_result_was_dropped_is_done_again(project):
     again = FakeWorker()
     assert run_escalate(project, again).status == "해당 없음" and again.calls == []
     assert len(events(project, "escalate_lost_found")) == 1
+
+
+def test_finished_bundle_can_be_run_once_more(project):
+    """끝난 묶음 작업을 지정해 같은 내용으로 한 번 더 돌린다. 본래 작업과 탐색은 그대로 둔다."""
+    ids = project.ids
+    assert run_escalate(project, FakeWorker(spec_chain(project))).stage == "S4"
+    (first,) = project.store.list_chains()
+    origin = first.origin.work_unit_id
+    before = project.queue.get(origin)
+    rounds = load_state(project)["round"]
+
+    def respond(info, default):
+        # 이번에는 다른 체인을 낸다. 앞서 낸 체인은 다시 적지 않는다.
+        if info["kind"] == KIND_BUNDLE:
+            default["chains"] = [chain_draft([ids["shared"]])]
+        return default
+
+    worker = FakeWorker(respond)
+    summary = run_again(project, worker, [origin])
+    assert worker.kinds() == [KIND_BUNDLE]
+    (item,) = summary.again
+    assert item["origin"] == origin and item["state"] == "완료"
+    assert item["new_chains"] == ["C-000002"] and item["work_unit"] != origin
+    again = project.queue.get(item["work_unit"])
+    assert again.payload["again_of"] == origin
+    assert again.payload["finding_ids"] == before.payload["finding_ids"]
+    assert again.payload["assess_ids"] == before.payload["assess_ids"]
+    # 본래 작업, 앞서 낸 체인, 탐색의 라운드는 그대로이다.
+    assert project.queue.get(origin).state == before.state
+    assert project.store.get_chain(first.id).status is ChainStatus.ESTABLISHED
+    assert load_state(project)["round"] == rounds
+    assert summary.stage == "S4"
+    # 새로 성립한 체인의 영향 확대는 옵션 없는 실행이 한다 (ESC-08).
+    later = FakeWorker(spec_chain(project))
+    assert run_escalate(project, later).stage == "S4"
+    assert later.kinds() == [KIND_ESCALATE] and later.calls[0]["chain_id"] == "C-000002"
+
+
+def test_rerun_that_keeps_failing_is_closed_without_splitting(project):
+    """다시 돌린 작업이 시도를 다 쓰면 나누지 않고 닫는다. 사용자 요청도 만들지 않는다."""
+    assert run_escalate(project, FakeWorker(spec_chain(project))).stage == "S4"
+    (first,) = project.store.list_chains()
+    origin = first.origin.work_unit_id
+    units = len(project.queue.list("S3"))
+    requests = len(project.requests.pending())
+
+    def respond(info, default):
+        return WorkerResult(ok=False, error="막힘", blocked=True)
+
+    worker = FakeWorker(respond)
+    summary = run_again(project, worker, [origin])
+    (item,) = summary.again
+    assert item["state"] == "실패" and "막힘" in item["error"]
+    assert len(worker.calls) == project.config.escalate.max_attempts
+    assert len(project.queue.list("S3")) == units + 1  # 다시 돌린 작업 하나뿐이다
+    assert len(project.requests.pending()) == requests
+    assert project.store.get_chain(first.id).status is ChainStatus.ESTABLISHED
+    assert summary.stage == "S4"
+    # 닫힌 뒤 같은 ID로 부르면 새 작업으로 처음부터 돌린다.
+    again = run_again(project, FakeWorker(spec_chain(project)), [origin])
+    assert again.again[0]["state"] == "완료" and again.again[0]["work_unit"] != item["work_unit"]
+
+
+def test_only_finished_bundle_work_can_be_run_again(project):
+    assert run_escalate(project, FakeWorker(spec_chain(project))).stage == "S4"
+    worker = FakeWorker()
+    with pytest.raises(EscalateError, match="취약점 키우기의 작업 단위가 아니다"):
+        run_again(project, worker, ["S3-999999"])
+    with pytest.raises(EscalateError, match="묶음 작업이 아니다"):
+        run_again(project, worker, ["S3-000003"])  # 영향 확대 작업
+    with pytest.raises(EscalateError, match="하나 이상"):
+        run_again(project, worker, [])
+    assert worker.calls == []
 
 
 def test_unresolved_caller_assumption_makes_the_chain_conditional(project):

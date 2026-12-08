@@ -604,6 +604,16 @@ def escalate(
             ),
         ),
     ] = None,
+    again: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--again",
+            help=(
+                "끝났거나 닫힌 묶음 작업의 ID. 같은 내용으로 한 번 더 돌린다. 반복 실패로 둘로 "
+                "나뉜 묶음을 나누지 않은 꼴로 다시 맡길 때 쓴다. 여러 번 줄 수 있다."
+            ),
+        ),
+    ] = None,
     root: RootOption = None,
 ) -> None:
     """취약점 키우기(S3)를 실행한다. 멈춘 곳에서 다시 실행하면 이어서 진행한다.
@@ -611,10 +621,12 @@ def escalate(
     발견을 엮어 체인을 구성하고, 빠진 고리를 찾고, 영향을 키운다.
 
     `--chain`을 주면 탐색을 이어가지 않는다. 지정한 체인만 원문을 끝까지 따라가 확정과 영향
-    확대를 시도한다.
+    확대를 시도한다. `--again`을 주어도 탐색을 이어가지 않는다. 지정한 묶음 작업만 한 번 더
+    돌린다.
     """
     from sat.escalate.run import (
         EscalateError,
+        run_again,
         run_escalate,
         run_focus,
         triage_report,
@@ -624,6 +636,8 @@ def escalate(
 
     if chain and triage_only:
         raise _fail("`--chain`과 `--triage-only`는 함께 쓸 수 없다")
+    if again and (chain or triage_only):
+        raise _fail("`--again`은 `--chain`이나 `--triage-only`와 함께 쓸 수 없다")
     try:
         with open_project(projects_root(root), name) as project:
             with run_guard(project, "escalate") as guard:
@@ -636,6 +650,8 @@ def escalate(
                 )
                 if chain:
                     summary = run_focus(project, CodexRunner(project.config), chain, **options)
+                elif again:
+                    summary = run_again(project, CodexRunner(project.config), again, **options)
                 else:
                     summary = run_escalate(
                         project, CodexRunner(project.config), triage_only=triage_only, **options
@@ -649,8 +665,8 @@ def escalate(
     typer.echo(f"결과: {summary.status}")
     if summary.message:
         typer.echo(f"  {summary.message}")
-    if chain:
-        _echo_focus(summary)
+    if chain or again:
+        _echo_focus(summary) if chain else _echo_again(summary)
         if usage:
             typer.echo(_usage_line(usage))
         typer.echo(f"현재 단계: {summary.stage} {STAGE_NAMES[stages.Stage(summary.stage)]}")
@@ -691,6 +707,28 @@ def escalate(
         typer.echo(_usage_line(usage))
     typer.echo(f"대기 중인 사용자 요청: {pending}건")
     typer.echo(f"현재 단계: {summary.stage} {STAGE_NAMES[stages.Stage(summary.stage)]}")
+
+
+def _echo_again(summary) -> None:
+    """한 번 더 돌린 묶음 작업마다 결과를 보여 준다."""
+    for item in summary.again:
+        typer.echo(f"{item['origin']} → {item['work_unit']}: {item['state']}")
+        if item["state"] == "실패":
+            typer.echo(f"  마지막 오류: {item['error']}")
+            continue
+        if item["new_findings"]:
+            typer.echo(f"  새로 찾은 발견: {', '.join(item['new_findings'])}")
+        if item["new_chains"]:
+            typer.echo(f"  새로 만든 체인: {', '.join(item['new_chains'])}")
+        if item["replaced_chains"]:
+            typer.echo(f"  고쳐 쓴 체인: {', '.join(item['replaced_chains'])}")
+        if item["merged_chains"]:
+            typer.echo(f"  이미 있어 그대로 둔 체인: {', '.join(item['merged_chains'])}")
+    if any(item["new_chains"] or item["replaced_chains"] for item in summary.again):
+        typer.echo(
+            "체인이 생기거나 바뀌었다. 성립한 체인의 영향 확대는 옵션 없는 `sat escalate`가 "
+            "하고, 보고서에는 `sat report`로 반영한다."
+        )
 
 
 def _echo_focus(summary) -> None:
