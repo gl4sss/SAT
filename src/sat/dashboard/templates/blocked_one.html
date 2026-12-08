@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% from "_parts.html" import status_tag %}
+{% block title %}{{ name }} · 막힌 작업 {{ d.work_unit }}{% endblock %}
+{% block main %}
+<p><a href="{{ url_for('blocked', name=name) }}">← 막힌 작업 목록</a></p>
+<h2>{{ d.work_unit }} · {{ d.stage }}{% if d.kind %} · {{ d.kind }}{% endif %}</h2>
+<dl class="facts">
+  <dt>막힌 시각</dt><dd>{{ d.at or '-' }}</dd>
+  <dt>시도</dt><dd>{{ d.attempt | num }}번째</dd>
+  {% if d.label %}<dt>묶음</dt><dd>{{ d.label }}</dd>{% endif %}
+  <dt>그 뒤의 상태</dt><dd>{{ d.state }}{% if d.state_note %}<br><span class="muted small">{{ d.state_note }}</span>{% endif %}</dd>
+  {% if d.recorded %}<dt>막히기 전까지</dt><dd>도구 사용 {{ d.tool_calls | num }}회 · {{ d.seconds | num }}초</dd>{% endif %}
+  {% if d.file %}<dt>기록 파일</dt><dd><code>{{ d.file }}</code></dd>{% endif %}
+</dl>
+<p class="notice error">{{ d.error }}</p>
+
+<h2>맡긴 것</h2>
+{% if d.findings %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>ID</th><th>구실</th><th>분류</th><th>위치</th><th>단독 평가</th><th>체인</th><th>상태</th></tr></thead>
+  <tbody>
+    {% for f in d.findings %}
+    <tr>
+      <td><a href="{{ url_for('finding', name=name, finding_id=f.id) }}">{{ f.id }}</a></td>
+      <td>{{ f.role }}</td>
+      <td>{{ f.category }}</td>
+      <td class="clip"><code>{{ f.where }}</code><br><span class="muted small">{{ f.symbol }}</span></td>
+      <td>{% if f.grade %}{{ f.grade[0] }} / {{ f.grade[1] }}{% else %}<span class="tag tag-warn">미평가</span>{% endif %}</td>
+      <td>{% for c in f.chains %}<a href="{{ url_for('chain', name=name, chain_id=c) }}">{{ c }}</a> {% else %}-{% endfor %}</td>
+      <td>{{ status_tag(f.status) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% if d.units %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>검토 단위</th><th>식별자</th><th>원문</th><th>검토 상태</th></tr></thead>
+  <tbody>
+    {% for u in d.units %}
+    <tr>
+      <td>{{ u.unit_id }}</td>
+      <td class="clip">{{ u.symbol }}</td>
+      <td class="clip"><code>{{ u.bundle_path }}:{{ u.line_start }}-{{ u.line_end }}</code></td>
+      <td>{{ u.review_state }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% if d.chains %}
+<p>체인: {% for c in d.chains %}<a href="{{ url_for('chain', name=name, chain_id=c) }}">{{ c }}</a> {% endfor %}</p>
+{% endif %}
+{% if not (d.findings or d.units or d.chains) %}
+<p class="muted">발견, 검토 단위, 체인을 맡은 작업이 아니다.</p>
+{% endif %}
+
+<h2>워커가 막히기 전까지 한 일</h2>
+{% if d.steps %}
+<ol class="steps">
+  {% for s in d.steps %}
+  <li>
+    <span class="muted small">{{ s.label }}</span>
+    {% if s.command %}
+    <pre class="step">{{ s.command }}</pre>
+    {% if s.output %}
+    <details><summary class="muted small">출력{% if s.exit_code is not none %} (종료 코드 {{ s.exit_code }}){% endif %}</summary><pre class="step">{{ s.output }}</pre></details>
+    {% endif %}
+    {% elif s.text %}
+    <pre class="step prose">{{ s.text }}</pre>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ol>
+{% elif d.recorded %}
+<p class="muted">워커가 아무것도 끝내기 전에 막혔다.</p>
+{% else %}
+<p class="muted">기록을 남기기 전의 실행에서 막힌 것이라, 워커가 한 일은 남아 있지 않다.</p>
+{% endif %}
+
+{% if d.prompt %}
+<h2>보낸 프롬프트</h2>
+<details><summary class="muted small">펼치기 ({{ d.prompt | length | num }}자)</summary><pre class="step prose">{{ d.prompt }}</pre></details>
+{% endif %}
+{% endblock %}

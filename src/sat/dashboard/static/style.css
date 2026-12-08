@@ -350,3 +350,20 @@ button {
 .files a[aria-current="page"] { background: var(--accent-soft); border-color: var(--accent); }
 
 .pager { display: flex; align-items: center; gap: 14px; margin-top: 12px; font-size: 14px; }
+
+/* 막힌 작업 */
+.nowrap { white-space: nowrap; }
+.steps { padding-left: 22px; }
+.steps li { margin: 0 0 10px; }
+pre.step {
+  margin: 4px 0;
+  padding: 8px 10px;
+  background: var(--code-bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-x: auto;
+  max-height: 420px;
+  overflow-y: auto;
+}
+pre.step.prose { white-space: pre-wrap; overflow-wrap: anywhere; }
+details > summary { cursor: pointer; }

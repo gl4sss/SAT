@@ -798,17 +798,24 @@ def _process(
     mode = project.config.escalate.web_search
     checks: dict[str, object] = {}
     started: dict[str, str] = {}
+    # 검증에 불합격한 사유. 같은 작업을 다시 시킬 때 알려 주지 않으면 같은 답이 되풀이된다.
+    # 호출이 실패한 사유(시간 제한, 제공자의 차단)는 워커가 고칠 것이 아니므로 넣지 않는다.
+    rejections: dict[str, str] = {}
+    sent: dict[str, str] = {}  # 막힌 호출의 기록에 남길, 보낸 프롬프트
 
     def prepare(wu: WorkUnit) -> str:
         started[wu.id] = store.now()
         if wu.payload["kind"] == KIND_TRIAGE:
             return build_triage_prompt(project, wu.payload, feedback=wu.last_error)
-        return build_escalate_prompt(project, wu.payload, web_search=mode)
+        return build_escalate_prompt(
+            project, wu.payload, web_search=mode, feedback=rejections.get(wu.id)
+        )
 
     def schema_for(wu: WorkUnit) -> dict:
         return policy_schema() if wu.payload["kind"] == KIND_POLICY else schema
 
     def call(wu: WorkUnit, prompt: str):
+        sent[wu.id] = prompt
         if wu.payload["kind"] == KIND_TRIAGE:
             # ESC-22: 선별 평가는 원문을 열지 않는다. 빈 작업 폴더에서 웹 검색 없이 실행한다.
             chosen = triage_worker or worker
@@ -821,8 +828,9 @@ def _process(
 
     def validate(wu: WorkUnit, result) -> Validation:
         add_usage(project, result)
+        prompt = sent.pop(wu.id, None)
         if not result.ok:
-            return failed_call(result)
+            return failed_call(result, project, wu, prompt)
         if wu.payload["kind"] == KIND_TRIAGE:
             check = validate_triage(wu.payload, result.output)
             checks[wu.id] = check
@@ -839,6 +847,8 @@ def _process(
             # 다시 시도해 성공하면 작업 단위의 오류가 지워지므로, 불합격 사유를 따로 남긴다.
             store.log_event("escalate_rejected", {"work_unit": wu.id, "error": check.error})
             save_rejected(project, wu, result.output, check.error)
+            if wu.payload["kind"] != KIND_POLICY and check.error:
+                rejections[wu.id] = check.error
         elif check.dropped_fields:
             # WRK-13: 보조 필드를 버린 것은 결과를 받아들이되 이력에 남긴다.
             store.log_event(

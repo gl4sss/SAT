@@ -227,7 +227,10 @@ INSTRUCTIONS = f"""\
 그대로 쓰고, 맞는 것이 없으면 `기타`로 적는다. 부실 코드에는 전제가 기대는 값의 출처(`inputs`)를 \
 적고, 분류가 `조력` 갈래이면 그 값이 흘러가는 곳(`flows_to`)을 적는다. 진입점에는 종류(`entry_kind`)를 \
 적는다. `ref`에 `N1`, `N2`처럼 표지를 붙이고, 체인의 고리와 단독 평가에서는 그 표지로 가리킨다. \
-위치는 `bundle_path`와 줄 범위로 적되, 함수 하나의 안쪽이어야 한다. `snippet`에는 `line_start`부터 \
+위치는 `bundle_path`와 줄 범위로 적되, 함수 하나의 안쪽이어야 한다. 위치는 그 함수의 원문이 든 \
+파일의 줄로 적는다. 의사코드가 있는 함수는 `pseudo/` 파일의 줄이고, 그 함수의 디스어셈블리(`asm/`)의 \
+줄은 위치로 적지 않는다. 디스어셈블리에서 확인한 것은 의사코드에서 그에 대응하는 줄을 위치로 적고, \
+디스어셈블리의 주소와 줄은 `rationale`에 적는다. `snippet`에는 `line_start`부터 \
 `line_end`까지의 줄을 한 글자도 바꾸지 않고 옮긴다. 새로 찾은 부실 코드도 `solo_assessments`에 \
 단독 평가를 적는다.
 7. `missing_links`의 `next_locations`에는 그 고리를 찾아볼 만한 곳을 경로와 줄 범위로 적는다. \
@@ -609,8 +612,13 @@ def build_policy_prompt(project: Project, payload: dict) -> str:
 
 
 def build_escalate_prompt(
-    project: Project, payload: dict, *, web_search: str = WEB_SEARCH_OFF
+    project: Project,
+    payload: dict,
+    *,
+    web_search: str = WEB_SEARCH_OFF,
+    feedback: str | None = None,
 ) -> str:
+    """취약점 키우기의 프롬프트. `feedback`은 같은 작업의 앞선 응답이 검증에 불합격한 사유이다."""
     store = project.store
     kind = payload["kind"]
     if kind == KIND_POLICY:
@@ -734,4 +742,8 @@ def build_escalate_prompt(
     sections.append(TASKS[kind])
     sections.append(INSTRUCTIONS)
     sections.append(standard_tags())
+    if feedback:
+        sections.append(
+            f"## 앞서 낸 결과가 불합격한 사유\n\n{feedback}\n\n이 점을 고쳐 처음부터 다시 작업한다."
+        )
     return "\n\n".join(sections) + "\n"

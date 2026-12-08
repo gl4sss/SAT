@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from sat.escalate import overlap
+from sat.extract.base import CACHE_DIR
 from sat.models.records import (
     AttackerModel,
     ChainStatus,
@@ -21,10 +22,12 @@ from sat.models.records import (
     Scope,
 )
 from sat.orchestrator import stages
+from sat.orchestrator.queue import is_blocked
 from sat.orchestrator.stages import STAGE_NAMES, Stage
 from sat.project import EVIDENCE_DIR, Project
 from sat.report.export import REPORTS_DIR
 from sat.report.facts import mask, secret_literals
+from sat.review.run import BLOCKED_DIR
 from sat.userreq.requests import OPTION_SKIP, UNOBTAINED_KEY
 
 PAGE_SIZE = 50
@@ -90,6 +93,7 @@ def top_metrics(project: Project) -> dict:
         "not_assessed": NOT_ASSESSED,
         "pending_requests": len(project.requests.pending()),
         "blocking_requests": len(project.requests.pending(blocking_only=True)),
+        "blocked_calls": len(_blocked_index(project)),
     }
 
 
@@ -470,3 +474,208 @@ def request_deadlines(project: Project) -> dict[str, dict]:
             "wait": wait,
         }
     return found
+
+
+# ---------------------------------------------------------------- 막힌 작업
+
+# 작업 단위의 지금 상태를 화면의 말로. 막힌 뒤에 그 일이 어떻게 되었는지를 알린다.
+WORK_STATES = {
+    "done": "다시 시도해 끝남",
+    "pending": "다시 시도할 차례를 기다림",
+    "running": "다시 시도하는 중",
+    "blocked": "앞선 작업을 기다림",
+    "failed": "끝내 실패함",
+    "retired": "닫음",
+}
+LEGACY_PREFIX = "wu-"
+TRANSCRIPT_LABELS = {
+    "agent_message": "워커의 글",
+    "reasoning": "추론 요약",
+    "command_execution": "실행한 명령",
+    "web_search": "웹 검색",
+    "omitted": "줄임",
+}
+
+
+def _stage_label(stage: str) -> str:
+    return STAGE_PREFIXES.get(stage, stage)
+
+
+def _blocked_index(project: Project) -> list[dict]:
+    """제공자의 안전 필터에 막힌 호출. 최근 것부터이다.
+
+    막힐 때 남긴 기록(`.cache/blocked`)을 읽는다. 기록을 남기기 전의 실행에서 막힌 것은 작업
+    단위에 남은 마지막 오류로 찾는다. 이것에는 맡긴 일만 있고 워커가 한 일은 없다.
+    """
+    entries: list[dict] = []
+    folder = project.directory / CACHE_DIR / BLOCKED_DIR
+    recorded: set[str] = set()
+    if folder.is_dir():
+        for path in sorted(folder.glob("*.json")):
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(record, dict) or "work_unit" not in record:
+                continue
+            recorded.add(record["work_unit"])
+            entries.append(record | {"key": path.stem, "recorded": True})
+    rows = project.store.query(
+        "SELECT id, stage, attempts, payload, last_error, updated_at FROM work_units "
+        "WHERE last_error IS NOT NULL ORDER BY id"
+    )
+    for row in rows:
+        if row["id"] in recorded or not is_blocked(row["last_error"]):
+            continue
+        entries.append(
+            {
+                "key": LEGACY_PREFIX + row["id"],
+                "recorded": False,
+                "work_unit": row["id"],
+                "stage": row["stage"],
+                "attempt": row["attempts"],
+                "at": row["updated_at"],
+                "error": row["last_error"],
+                "payload": json.loads(row["payload"]),
+                "prompt": None,
+                "transcript": [],
+            }
+        )
+    entries.sort(key=lambda entry: (entry.get("at") or "", entry["key"]), reverse=True)
+    return entries
+
+
+def _state_note(entry: dict, state: str | None, last_error: str | None) -> str | None:
+    """닫히거나 실패한 작업 단위에 남은 말. 막힌 사유와 같은 글이면 되풀이하지 않는다."""
+    if state not in ("failed", "retired") or not last_error or last_error == entry.get("error"):
+        return None
+    return last_error
+
+
+def _assigned_ids(payload: dict) -> tuple[list[str], list[str], list[str]]:
+    """작업 단위가 맡은 발견, 검토 단위, 체인의 ID."""
+    findings: list[str] = []
+    for key in ("assess_ids", "finding_ids", "bridge_ids"):
+        for fid in payload.get(key) or []:
+            if fid not in findings:
+                findings.append(fid)
+    units = [u["unit_id"] for u in payload.get("units") or [] if isinstance(u, dict)]
+    chains = [c for c in [payload.get("chain_id"), *(payload.get("chain_ids") or [])] if c]
+    return findings, units, chains
+
+
+def blocked_calls(project: Project) -> list[dict]:
+    states = {
+        row["id"]: (row["state"], row["last_error"])
+        for row in project.store.query("SELECT id, state, last_error FROM work_units")
+    }
+    items = []
+    for entry in _blocked_index(project):
+        findings, units, chains = _assigned_ids(entry.get("payload") or {})
+        state, note = states.get(entry["work_unit"], (None, None))
+        items.append(
+            {
+                "key": entry["key"],
+                "at": entry.get("at"),
+                "stage": _stage_label(entry.get("stage") or ""),
+                "work_unit": entry["work_unit"],
+                "attempt": entry.get("attempt"),
+                "state": WORK_STATES.get(state, "작업 단위가 없다"),
+                "open": state in ("failed", "retired", None),
+                "state_note": _state_note(entry, state, note),
+                "error": entry.get("error") or "",
+                "findings": len(findings),
+                "units": len(units),
+                "chains": len(chains),
+                "steps": len(entry.get("transcript") or []),
+                "recorded": entry["recorded"],
+            }
+        )
+    return items
+
+
+def blocked_detail(project: Project, key: str) -> dict | None:
+    entry = next((e for e in _blocked_index(project) if e["key"] == key), None)
+    if entry is None:
+        return None
+    store = project.store
+    secrets = secret_literals(project)
+    payload = entry.get("payload") or {}
+    finding_ids, unit_ids, chain_ids = _assigned_ids(payload)
+    assess, bridges = set(payload.get("assess_ids") or []), set(payload.get("bridge_ids") or [])
+    grades = {
+        row["finding_id"]: (row["likelihood"], row["impact"])
+        for row in store.query("SELECT finding_id, likelihood, impact FROM assessments")
+    }
+    used = _chain_links(project)
+    findings = []
+    for fid in finding_ids:
+        finding = store.get_finding(fid)
+        if finding is None:
+            continue
+        location = finding.location[0] if finding.location else None
+        findings.append(
+            {
+                "id": fid,
+                "role": "단독 평가 대상"
+                if fid in assess
+                else "다른 묶음에서 넘어오는 것"
+                if fid in bridges
+                else "함께 본 것",
+                "category": finding.category,
+                "status": finding.status.value,
+                "where": f"{location.bundle_path}:{location.line_start}" if location else "-",
+                "symbol": location.symbol if location else "",
+                "grade": grades.get(fid),
+                "chains": used.get(fid, []),
+            }
+        )
+    units = []
+    if unit_ids:
+        marks = ",".join("?" for _ in unit_ids)
+        rows = store.query(
+            "SELECT unit_id, review_state, json_extract(data, '$.symbol') AS symbol, "
+            "json_extract(data, '$.bundle_path') AS bundle_path, "
+            "json_extract(data, '$.line_start') AS line_start, "
+            f"json_extract(data, '$.line_end') AS line_end FROM units WHERE unit_id IN ({marks}) "
+            "ORDER BY unit_id",
+            unit_ids,
+        )
+        units = [dict(row) for row in rows]
+    row = store.query(
+        "SELECT state, attempts, last_error FROM work_units WHERE id = ?", [entry["work_unit"]]
+    )
+    state = row[0]["state"] if row else None
+    steps = []
+    for item in entry.get("transcript") or []:
+        kind = item.get("type", "")
+        steps.append(
+            {
+                "label": TRANSCRIPT_LABELS.get(kind, kind),
+                "text": mask(item.get("text") or item.get("query") or "", secrets),
+                "command": mask(item.get("command") or "", secrets),
+                "output": mask(item.get("output") or "", secrets),
+                "exit_code": item.get("exit_code"),
+            }
+        )
+    return {
+        "key": key,
+        "recorded": entry["recorded"],
+        "at": entry.get("at"),
+        "stage": _stage_label(entry.get("stage") or ""),
+        "work_unit": entry["work_unit"],
+        "attempt": entry.get("attempt"),
+        "error": entry.get("error") or "",
+        "state": WORK_STATES.get(state, "작업 단위가 없다"),
+        "state_note": _state_note(entry, state, row[0]["last_error"] if row else None),
+        "kind": payload.get("kind"),
+        "label": payload.get("label") or payload.get("bundle"),
+        "findings": findings,
+        "units": units,
+        "chains": chain_ids,
+        "steps": steps,
+        "tool_calls": entry.get("tool_calls"),
+        "seconds": entry.get("seconds"),
+        "prompt": mask(entry["prompt"], secrets) if entry.get("prompt") else None,
+        "file": f"{CACHE_DIR}/{BLOCKED_DIR}/{key}.json" if entry["recorded"] else None,
+    }

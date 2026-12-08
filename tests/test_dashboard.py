@@ -234,6 +234,79 @@ def test_quality_shows_miss_rates_failures_and_usage(root, client):
     assert "입력 토큰" in body and "실패하거나 거부된 호출" in body
 
 
+# ---------------------------------------------------------------- 막힌 작업
+
+
+root_ids: dict[str, str] = {}  # 막힌 묶음이 맡았던 발견의 ID
+
+
+@pytest.fixture
+def blocked_root(tmp_path):
+    """묶음 하나의 첫 호출이 제공자의 안전 필터에 막혔던 프로젝트."""
+    root = tmp_path / "projects"
+    root_ids.clear()
+    with create_project(root, "demo") as p:
+        p.ids = esc.setup_project(p)
+        run_escalate(p, esc.FakeWorker(esc.blocked_once(p)))
+        root_ids["header"] = p.ids["header"]
+    return root
+
+
+def client_of(root):
+    app = create_app(root)
+    app.testing = True
+    return app.test_client()
+
+
+def test_blocked_work_has_its_own_tab_with_what_came_before_the_block(blocked_root):
+    """막힌 작업을 따로 모아, 맡긴 일과 워커가 막히기 전까지 한 일을 보여 준다."""
+    client = client_of(blocked_root)
+    with open_project(blocked_root, "demo") as p:
+        (event,) = esc.events(p, "worker_call_failed")
+    header = root_ids["header"]
+    overview = text(get(client, "/p/demo/"))
+    assert "막힌 작업" in overview and '<span class="count">1</span>' in overview
+
+    listing = text(get(client, "/p/demo/blocked"))
+    key = event["record"].removesuffix(".json")
+    assert event["work_unit"] in listing and f"/p/demo/blocked/{key}" in listing
+    assert "취약점 키우기" in listing and "다시 시도해 끝남" in listing and "2개 항목" in listing
+
+    detail = text(get(client, f"/p/demo/blocked/{key}"))
+    assert esc.FLAGGED in detail
+    # 맡긴 것: 발견마다 발견 화면으로 가는 길과 단독 평가 여부.
+    assert f"/p/demo/findings/{header}" in detail and "단독 평가 대상" in detail
+    # 막히기 전까지 한 일과 보낸 프롬프트.
+    assert "sed -n 1,9p recv.c" in detail and "len = *(buf + 2);" in detail
+    assert "길이를 검사하지 않는다" in detail and "실행한 명령" in detail
+    assert "보낸 프롬프트" in detail and "## 할당된 발견" in detail
+    assert f".cache/blocked/{key}.json" in detail
+
+
+def test_blocks_from_before_the_records_are_listed_from_the_work_unit(blocked_root):
+    """기록을 남기기 전에 막힌 것은 작업 단위의 마지막 오류로 찾는다. 맡긴 일만 보인다."""
+    with open_project(blocked_root, "demo") as p:
+        for path in (p.directory / ".cache" / "blocked").glob("*.json"):
+            path.unlink()
+        wu = next(
+            w for w in p.queue.list("S3") if root_ids["header"] in w.payload.get("assess_ids", [])
+        )
+        p.queue.retire(wu.id, f"작업 둘로 나눔. 마지막 오류: {esc.FLAGGED}")
+    client = client_of(blocked_root)
+    listing = text(get(client, "/p/demo/blocked"))
+    assert f"/p/demo/blocked/wu-{wu.id}" in listing and "닫음" in listing and "없음" in listing
+    detail = text(get(client, f"/p/demo/blocked/wu-{wu.id}"))
+    assert "워커가 한 일은 남아 있지 않다" in detail and "단독 평가 대상" in detail
+    assert "보낸 프롬프트" not in detail
+
+
+def test_no_blocked_work_and_unknown_records(client):
+    body = text(get(client, "/p/demo/blocked"))
+    assert "안전 필터에 막힌 작업이 없다" in body and '<span class="count">' not in body
+    for key in ("S3-000001-1-x", "wu-S3-999999", "..%2F..%2Fstate"):
+        assert get(client, f"/p/demo/blocked/{key}").status_code == 404
+
+
 # ---------------------------------------------------------------- 사용자 요청 (T5-04)
 
 

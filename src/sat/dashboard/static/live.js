@@ -80,6 +80,9 @@
       marks[i].textContent = "";
       marks[i].removeAttribute("class");
     }
+    // 펼쳐 둔 접힘 상자도 화면에서만 바뀐 것이다. 이것 때문에 다시 그리면 읽는 중에 도로 접힌다.
+    var folds = copy.querySelectorAll("details[open]");
+    for (var j = 0; j < folds.length; j++) folds[j].removeAttribute("open");
     return copy.innerHTML;
   }
 

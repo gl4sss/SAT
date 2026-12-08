@@ -26,6 +26,22 @@ META_HALT = "halt_reason"
 # 워커 도구가 일을 시작하지 못했을 때 멈춘 사유의 머리말. 실행 보호가 이것으로 안내를 가른다.
 TOOL_FAILED = "워커 도구를 실행하지 못했다"
 
+# 모델 제공자의 안전 필터가 응답을 막은 것으로 보이는 메시지의 조각. 다시 시켜도 같은 내용이면
+# 다시 막히기 쉽다. 워커 실행기가 이것으로 막힌 호출을 가려 기록을 남기고, 대시보드가 기록을
+# 남기기 전에 막힌 작업 단위를 마지막 오류에서 찾는다.
+BLOCK_HINTS = (
+    "flagged for possible",
+    "cybersecurity risk",
+    "usage policies",
+    "usage policy",
+    "content policy",
+)
+
+
+def is_blocked(message: str | None) -> bool:
+    lowered = (message or "").lower()
+    return any(hint in lowered for hint in BLOCK_HINTS)
+
 
 class QueueError(RuntimeError):
     pass

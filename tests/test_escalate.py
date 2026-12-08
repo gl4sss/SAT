@@ -1253,6 +1253,55 @@ def test_new_findings_pass_the_same_citation_check_as_the_review(project):
     assert check(project, payload, output).ok
 
 
+def test_new_finding_cited_by_disassembly_lines_is_told_where_to_cite(project):
+    """ESC-07: 함수 안이어도 디스어셈블리의 줄은 위치가 아니다. 어디로 적어야 하는지 알린다."""
+    payload = bundle_payload(project)
+    output = valid_output(project, payload)
+    native = project.store.get_unit("U-000007").native
+    asm = project.directory / "evidence" / native.asm_path
+    asm.parent.mkdir(parents=True, exist_ok=True)
+    asm.write_text("\n".join(f"{0x7000 + 4 * n:08X}  NOP" for n in range(40)) + "\n")
+    start = native.asm_line_start + 1
+    output["new_findings"] = [
+        new_finding("N1", "jni", 5, bundle_path=native.asm_path, line_start=start, line_end=start)
+    ]
+    output["solo_assessments"].append({"finding_id": "N1", **grade()})
+    error = check(project, payload, output).error
+    assert "디스어셈블리의 줄로 적었다" in error and "Java_com_demo_Native_sync" in error
+    assert f"{path_of('jni')} 2-7행" in error
+    # 어느 함수의 디스어셈블리도 아닌 줄은 앞의 문구 그대로이다.
+    beyond = native.asm_line_end + 20
+    output["new_findings"] = [
+        new_finding("N1", "jni", 5, bundle_path=native.asm_path, line_start=beyond, line_end=beyond)
+    ]
+    assert "검토 단위 하나의 안쪽이 아니다" in check(project, payload, output).error
+
+
+def test_rejected_response_is_told_why_on_the_next_attempt(project):
+    """불합격한 사유를 다음 시도의 프롬프트에 싣는다. 싣지 않으면 같은 답이 되풀이된다."""
+    prompts: list[str] = []
+
+    class Recording(FakeWorker):
+        def call(self, prompt, schema, **kwargs):
+            prompts.append(prompt)
+            return super().call(prompt, schema, **kwargs)
+
+    seen = {"n": 0}
+
+    def respond(info, default):
+        if info["kind"] == KIND_BUNDLE and project.ids["header"] in info["assess"]:
+            seen["n"] += 1
+            if seen["n"] == 1:
+                default["new_findings"] = [new_finding("N1", "jni", 1)]  # 함수 밖의 줄
+        return default
+
+    summary = run_escalate(project, Recording(respond))
+    assert summary.failed_attempts == 1 and len(events(project, "escalate_rejected")) == 1
+    told = [p for p in prompts if "## 앞서 낸 결과가 불합격한 사유" in p]
+    assert len(told) == 1 and "검토 단위 하나의 안쪽이 아니다" in told[0]
+    assert "디스어셈블리(`asm/`)의 줄은 위치로 적지 않는다" in told[0]
+
+
 def test_opened_locations_must_exist(project):
     """ESC-19."""
     payload = bundle_payload(project)
@@ -1755,6 +1804,75 @@ def test_stage_must_be_reached_first(project):
     worker = FakeWorker()
     summary = run_escalate(project, worker)
     assert summary.status == "시작할 수 없음" and worker.calls == []
+
+
+FLAGGED = "This content was flagged for possible cybersecurity risk."
+
+
+def blocked_once(project):
+    """머리의 길이를 맡은 묶음의 첫 호출만 제공자의 안전 필터에 막히는 응답 함수."""
+    seen = {"n": 0}
+
+    def respond(info, default):
+        if info["kind"] == KIND_BUNDLE and project.ids["header"] in info["assess"]:
+            seen["n"] += 1
+            if seen["n"] == 1:
+                return WorkerResult(
+                    ok=False,
+                    error=FLAGGED,
+                    blocked=True,
+                    session_id="session-blocked",
+                    tool_calls=1,
+                    seconds=12.0,
+                    transcript=(
+                        {
+                            "type": "command_execution",
+                            "command": "sed -n 1,9p recv.c",
+                            "output": "len = *(buf + 2);",
+                            "exit_code": 0,
+                        },
+                        {"type": "agent_message", "text": "길이를 검사하지 않는다"},
+                    ),
+                )
+        return default
+
+    return respond
+
+
+def test_blocked_call_leaves_a_record_for_the_user(project):
+    """제공자의 안전 필터에 막힌 호출은 맡긴 일과 막히기 전까지 한 일을 남긴다."""
+    summary = run_escalate(project, FakeWorker(blocked_once(project)))
+    assert summary.failed_attempts == 1
+    (event,) = events(project, "worker_call_failed")
+    assert event["blocked"] and event["error"] == FLAGGED and event["attempt"] == 1
+    folder = project.directory / ".cache" / "blocked"
+    (path,) = folder.glob("*.json")
+    assert path.name == event["record"] and path.name.startswith(event["work_unit"])
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["error"] == FLAGGED and record["stage"] == "S3" and record["attempt"] == 1
+    assert project.ids["header"] in record["payload"]["assess_ids"]
+    assert "## 할당된 발견" in record["prompt"]
+    assert [item["type"] for item in record["transcript"]] == ["command_execution", "agent_message"]
+    # 막힌 사유는 워커가 고칠 것이 아니므로 다음 시도의 프롬프트에 싣지 않는다.
+    wu = project.queue.get(event["work_unit"])
+    assert wu.state == "done" and wu.attempts == 2
+
+
+def test_other_failed_calls_are_logged_without_a_record(project):
+    """막힌 것이 아닌 호출 실패도 사유는 이력에 남긴다. 다시 시도해 성공하면 오류가 지워진다."""
+    seen = {"n": 0}
+
+    def respond(info, default):
+        if info["kind"] == KIND_BUNDLE and project.ids["header"] in info["assess"]:
+            seen["n"] += 1
+            if seen["n"] == 1:
+                return WorkerResult(ok=False, error="응답이 잘렸다")
+        return default
+
+    run_escalate(project, FakeWorker(respond))
+    (event,) = events(project, "worker_call_failed")
+    assert event["error"] == "응답이 잘렸다" and not event["blocked"] and event["record"] is None
+    assert not (project.directory / ".cache" / "blocked").exists()
 
 
 def test_work_that_keeps_failing_is_split_then_asked_about(project):

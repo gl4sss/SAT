@@ -59,6 +59,9 @@
   <a href="{{ url_for('chains', name=name) }}" {% if section == 'chains' %}aria-current="page"{% endif %}>체인</a>
   <a href="{{ url_for('scope', name=name) }}" {% if section == 'scope' %}aria-current="page"{% endif %}>검토 범위</a>
   <a href="{{ url_for('quality', name=name) }}" {% if section == 'quality' %}aria-current="page"{% endif %}>품질과 사용량</a>
+  <a href="{{ url_for('blocked', name=name) }}" {% if section == 'blocked' %}aria-current="page"{% endif %}>
+    막힌 작업{% if top.blocked_calls %} <span class="count">{{ top.blocked_calls }}</span>{% endif %}
+  </a>
   <a href="{{ url_for('reports', name=name) }}" {% if section == 'reports' %}aria-current="page"{% endif %}>보고서</a>
 </nav>
 {% endif %}

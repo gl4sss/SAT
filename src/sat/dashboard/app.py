@@ -236,6 +236,23 @@ def create_app(root: Path, tailnet: Tailnet | None = None) -> Flask:
         project = project_of(name)
         return render("quality.html", project, section="quality", q=queries.quality(project))
 
+    # ------------------------------------------------------------ 막힌 작업
+
+    @app.get("/p/<name>/blocked")
+    def blocked(name: str):
+        project = project_of(name)
+        return render(
+            "blocked.html", project, section="blocked", items=queries.blocked_calls(project)
+        )
+
+    @app.get("/p/<name>/blocked/<key>")
+    def blocked_one(name: str, key: str):
+        project = project_of(name)
+        detail = queries.blocked_detail(project, key)
+        if detail is None:
+            abort(404)
+        return render("blocked_one.html", project, section="blocked", d=detail)
+
     # ------------------------------------------------------------ 사용자 요청 (DSH-07)
 
     @app.get("/p/<name>/requests")

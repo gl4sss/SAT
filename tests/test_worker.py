@@ -14,8 +14,10 @@ from sat.worker.codex import (
     build_command,
     codex_config_sha256,
     inherited_mcp_servers,
+    is_blocked,
     is_transient,
     parse_events,
+    parse_transcript,
 )
 
 SCHEMA = {"type": "object", "properties": {"ok": {"type": "boolean"}}}
@@ -335,3 +337,76 @@ def test_quota_command_shows_what_is_left(tmp_path, monkeypatch):
     assert (
         "7일 창: 8% 사용, 92% 남음" in output and "요금제 pro" in output and "에 초기화" in output
     )
+
+
+# ---------------------------------------------------------------- 제공자의 안전 필터에 막힌 호출
+
+FLAGGED = (
+    "This content was flagged for possible cybersecurity risk. If this seems wrong, try "
+    "rephrasing your request."
+)
+
+
+def blocked_events() -> str:
+    """명령 둘과 글 하나를 끝낸 뒤에 막힌 호출의 이벤트."""
+    items = [
+        {"type": "reasoning", "text": "copy_body의 길이 검사를 본다"},
+        {
+            "type": "command_execution",
+            "command": "sed -n 1,20p extracted/native/demo/pseudo/body.c",
+            "aggregated_output": "memcpy(body, buf + 8, len);\n",
+            "exit_code": 0,
+        },
+        {"type": "agent_message", "text": "len이 그대로 memcpy에 들어간다"},
+        {"type": "web_search", "query": "memcpy overlap"},
+        {"type": "todo_list", "items": []},
+    ]
+    lines = ['{"type":"thread.started","thread_id":"thread-9"}', "not json"]
+    lines += [json.dumps({"type": "item.completed", "item": item}) for item in items]
+    lines.append(json.dumps({"type": "item.started", "item": {"type": "command_execution"}}))
+    lines.append(json.dumps({"type": "turn.failed", "error": {"message": FLAGGED}}))
+    return "\n".join(lines)
+
+
+def test_safety_block_is_told_apart_from_other_failures():
+    assert is_blocked(FLAGGED) and not is_transient(FLAGGED)
+    assert not is_blocked("stream disconnected before completion")
+    assert not is_blocked("시간 제한을 넘었다")
+
+
+def test_blocked_call_returns_what_the_worker_did_before_it(tmp_path):
+    codex = FakeCodex([CompletedCommand(1, blocked_events(), "")])
+    result = CodexRunner(Config(), run=codex, mcp_servers=[]).call("prompt", SCHEMA)
+    assert not result.ok and result.blocked and result.attempts == 1  # 다시 시도하지 않는다
+    assert [item["type"] for item in result.transcript] == [
+        "reasoning",
+        "command_execution",
+        "agent_message",
+        "web_search",
+        "todo_list",
+    ]
+    command = result.transcript[1]
+    assert command["command"].startswith("sed -n") and command["exit_code"] == 0
+    assert "memcpy(body" in command["output"]
+    assert result.transcript[2]["text"] == "len이 그대로 memcpy에 들어간다"
+    assert result.transcript[3]["query"] == "memcpy overlap"
+    assert result.transcript[4] == {"type": "todo_list"}  # 모르는 종류는 종류만 남긴다
+
+
+def test_other_failures_carry_no_transcript():
+    codex = FakeCodex([CompletedCommand(1, failed_events("응답이 잘렸다"), "")])
+    result = CodexRunner(Config(), run=codex, mcp_servers=[]).call("prompt", SCHEMA)
+    assert not result.ok and not result.blocked and result.transcript == ()
+
+
+def test_long_output_and_many_items_are_cut_and_said_so():
+    long_item = {"type": "command_execution", "command": "cat big", "aggregated_output": "x" * 9000}
+    many = [{"type": "agent_message", "text": f"글 {n}"} for n in range(450)]
+    stdout = "\n".join(
+        json.dumps({"type": "item.completed", "item": item}) for item in [long_item, *many]
+    )
+    transcript = parse_transcript(stdout)
+    assert len(transcript) == 401 and transcript[0]["type"] == "omitted"
+    assert "51개 항목을 줄였다" in transcript[0]["text"]
+    (cut,) = parse_transcript(json.dumps({"type": "item.completed", "item": long_item}))
+    assert len(cut["output"]) < 9000 and "3,000자를 줄임" in cut["output"]

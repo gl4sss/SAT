@@ -118,13 +118,32 @@ def add_usage(project: Project, result, calls: int = 1) -> dict:
     return totals
 
 
-def failed_call(result) -> Validation:
+def failed_call(
+    result, project: Project | None = None, wu: WorkUnit | None = None, prompt: str | None = None
+) -> Validation:
     """워커 호출이 실패했을 때의 검증 결과.
 
     사용량 한도로 실패한 것은 작업 단위의 탓이 아니다. 시도로 세지 않고 단계를 멈춘다 (OPS-05).
     워커 도구가 일을 시작하지 못한 것도 같다. 그대로 두면 모든 청크가 시도를 다 쓰고 쪼개져
     검토 불가로 넘어간다.
+
+    프로젝트와 작업 단위를 주면 실패한 사유를 이력에 남긴다. 다시 시도해 성공하면 작업 단위의
+    오류가 지워져 원인을 알 수 없게 되기 때문이다. 제공자의 안전 필터에 막힌 호출은 사람이 직접
+    볼 수 있게 기록을 따로 남긴다.
     """
+    if project is not None and wu is not None:
+        blocked = bool(getattr(result, "blocked", False))
+        record = save_blocked(project, wu, result, prompt) if blocked else None
+        project.store.log_event(
+            "worker_call_failed",
+            {
+                "work_unit": wu.id,
+                "attempt": wu.attempts,
+                "error": (result.error or "워커 호출 실패")[:500],
+                "blocked": blocked,
+                "record": record,
+            },
+        )
     halt = bool(getattr(result, "limited", False) or getattr(result, "unavailable", False))
     return Validation(False, result.error or "워커 호출 실패", halt=halt)
 
@@ -254,6 +273,7 @@ def _process(
     threshold = project.config.review.call_miss_threshold
     checks: dict[str, object] = {}
     started: dict[str, str] = {}
+    sent: dict[str, str] = {}  # 막힌 호출의 기록에 남길, 보낸 프롬프트
     counters = Counter()
 
     def prepare(wu: WorkUnit) -> str:
@@ -261,13 +281,15 @@ def _process(
         return build_review_prompt(project, wu.payload, source)
 
     def call(wu: WorkUnit, prompt: str):
+        sent[wu.id] = prompt
         return worker.call(prompt, schema)
 
     def validate(wu: WorkUnit, result) -> Validation:
         add_usage(project, result)
         default_unanswered(project)
+        prompt = sent.pop(wu.id, None)
         if not result.ok:
-            return failed_call(result)
+            return failed_call(result, project, wu, prompt)
         check = validate_review(
             wu.payload,
             result.output,
@@ -750,17 +772,20 @@ def run_crosscheck(
     source = SourceCache(project.directory / EVIDENCE_DIR)
     schema = worker_schema("worker_crosscheck_output")
     checks: dict[str, object] = {}
+    sent: dict[str, str] = {}
 
     def prepare(wu: WorkUnit) -> str:
         return crosscheck.build_crosscheck_prompt(project, wu.payload, source)
 
     def call(wu: WorkUnit, prompt: str):
+        sent[wu.id] = prompt
         return worker.call(prompt, schema)
 
     def validate(wu: WorkUnit, result) -> Validation:
         add_usage(project, result)
+        prompt = sent.pop(wu.id, None)
         if not result.ok:
-            return failed_call(result)
+            return failed_call(result, project, wu, prompt)
         check = crosscheck.validate_crosscheck(project, wu.payload, result.output, source)
         checks[wu.id] = check
         if not check.ok:
@@ -922,6 +947,40 @@ def save_rejected(project: Project, wu: WorkUnit, output, error: str | None) -> 
         path.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
     except (OSError, TypeError, ValueError):
         pass
+
+
+BLOCKED_DIR = "blocked"
+
+
+def save_blocked(project: Project, wu: WorkUnit, result, prompt: str | None) -> str | None:
+    """제공자의 안전 필터에 막힌 호출을 프로젝트의 캐시 폴더에 남긴다. 파일 이름을 돌려준다.
+
+    맡긴 일(작업 단위의 내용과 보낸 프롬프트)과 워커가 막히기 전까지 한 일을 함께 적는다.
+    막힌 작업은 다시 시켜도 막히기 쉬우므로, 사용자가 이것을 보고 직접 검토한다. 증적이 아니므로
+    증적 묶음 밖에 둔다. 남기지 못해도 실행을 막지 않는다.
+    """
+    try:
+        folder = project.directory / CACHE_DIR / BLOCKED_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        at = project.store.now()
+        name = f"{wu.id}-{wu.attempts}-{at.replace(':', '')}.json"
+        record = {
+            "work_unit": wu.id,
+            "stage": wu.stage,
+            "attempt": wu.attempts,
+            "at": at,
+            "error": result.error,
+            "session_id": getattr(result, "session_id", None),
+            "tool_calls": getattr(result, "tool_calls", 0),
+            "seconds": getattr(result, "seconds", 0.0),
+            "payload": wu.payload,
+            "prompt": prompt,
+            "transcript": list(getattr(result, "transcript", ())),
+        }
+        (folder / name).write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+        return name
+    except (OSError, TypeError, ValueError):
+        return None
 
 
 RESTART_STAGES = (STAGE, PILOT_STAGE, RECHECK_STAGE, CROSS_STAGE)

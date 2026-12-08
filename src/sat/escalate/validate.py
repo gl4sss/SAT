@@ -90,6 +90,24 @@ def unit_at(project: Project, bundle_path: str, start: int, end: int) -> str | N
     return min(holders)[1] if holders else None
 
 
+def asm_owner(project: Project, bundle_path: str, start: int, end: int) -> dict | None:
+    """그 줄 범위가 어느 함수의 덧붙인 디스어셈블리 안이면 그 함수의 원문 위치. 아니면 None이다.
+
+    의사코드가 원문인 함수에는 디스어셈블리가 따로 붙어 있다. 그 줄은 검토 단위의 줄이 아니다.
+    """
+    rows = project.store.query(
+        "SELECT unit_id, json_extract(data, '$.symbol') AS symbol, "
+        "json_extract(data, '$.bundle_path') AS bundle_path, "
+        "json_extract(data, '$.line_start') AS line_start, "
+        "json_extract(data, '$.line_end') AS line_end FROM units "
+        "WHERE json_extract(data, '$.native.asm_path') = ? "
+        "AND json_extract(data, '$.native.asm_line_start') <= ? "
+        "AND json_extract(data, '$.native.asm_line_end') >= ? ORDER BY unit_id",
+        [bundle_path, start, end],
+    )
+    return dict(rows[0]) if rows else None
+
+
 def units_overlapping(project: Project, ref: SourceRef) -> list[str]:
     """그 줄 범위와 겹치는 검토 단위들."""
     rows = project.store.query(
@@ -346,10 +364,17 @@ def validate_escalation(
             return _fail(f"새 발견 {new.ref}의 파일이 증적 묶음에 없다: {new.bundle_path}")
         unit_id = unit_at(project, new.bundle_path, new.line_start, new.line_end)
         if unit_id is None:
-            return _fail(
-                f"새 발견 {new.ref}의 위치가 검토 단위 하나의 안쪽이 아니다: "
-                f"{new.bundle_path} {new.line_start}-{new.line_end}행"
-            )
+            where = f"{new.bundle_path} {new.line_start}-{new.line_end}행"
+            owner = asm_owner(project, new.bundle_path, new.line_start, new.line_end)
+            if owner is not None:
+                # 함수 안이기는 하나 디스어셈블리의 줄이다. 무엇을 고쳐야 하는지 알려 준다.
+                return _fail(
+                    f"새 발견 {new.ref}의 위치를 디스어셈블리의 줄로 적었다: {where}. 이 줄은 "
+                    f"{owner['symbol']}의 디스어셈블리이다. 위치는 그 함수의 의사코드 "
+                    f"{owner['bundle_path']} {owner['line_start']}-{owner['line_end']}행 안의 "
+                    "줄로 적고, 디스어셈블리의 주소와 줄은 `rationale`에 적는다"
+                )
+            return _fail(f"새 발견 {new.ref}의 위치가 검토 단위 하나의 안쪽이 아니다: {where}")
         try:
             draft = new.as_draft(unit_id)
         except ValidationError as exc:

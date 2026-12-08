@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ name }} · 막힌 작업{% endblock %}
+{% block main %}
+<h2>안전 필터에 막힌 작업</h2>
+<p class="muted">모델 제공자의 안전 필터가 워커의 응답을 막은 호출이다. 막힌 작업은 다시 시켜도 막히기 쉬우므로, 맡긴 일과 워커가 막히기 전까지 한 일을 여기에 남긴다. 직접 검토할 때 쓴다.</p>
+{% if items %}
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th>시각</th><th>단계</th><th>작업 단위</th><th class="right">시도</th><th>맡긴 것</th><th class="right">막히기 전의 기록</th><th>그 뒤의 상태</th></tr>
+  </thead>
+  <tbody>
+    {% for b in items %}
+    <tr>
+      <td class="nowrap">{{ b.at or '-' }}</td>
+      <td>{{ b.stage }}</td>
+      <td><a href="{{ url_for('blocked_one', name=name, key=b.key) }}">{{ b.work_unit }}</a></td>
+      <td class="right">{{ b.attempt | num }}</td>
+      <td>
+        {% if b.findings %}발견 {{ b.findings | num }}건{% endif %}
+        {% if b.units %}검토 단위 {{ b.units | num }}개{% endif %}
+        {% if b.chains %}체인 {{ b.chains | num }}건{% endif %}
+        {% if not (b.findings or b.units or b.chains) %}-{% endif %}
+      </td>
+      <td class="right">{% if b.recorded %}{{ b.steps | num }}개 항목{% else %}<span class="muted">없음</span>{% endif %}</td>
+      <td>
+        <span class="tag tag-{{ 'warn' if b.open else 'plain' }}">{{ b.state }}</span>
+        {% if b.state_note %}<br><span class="muted small">{{ b.state_note | truncate(120) }}</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="muted small">"막히기 전의 기록"이 없는 줄은 기록을 남기기 전의 실행에서 막힌 것이다. 맡긴 일만 볼 수 있다.</p>
+{% else %}
+<p class="muted">안전 필터에 막힌 작업이 없다.</p>
+{% endif %}
+{% endblock %}

@@ -238,6 +238,7 @@ def _process(
     schema = report_schema()
     facts_of: dict[str, Facts] = {}
     checks: dict[str, object] = {}
+    sent: dict[str, str] = {}  # 막힌 호출의 기록에 남길, 보낸 프롬프트
 
     def grouped_chains(wu: WorkUnit) -> list:
         chains = [store.get_chain(chain_id) for chain_id in wu.payload["chain_ids"]]
@@ -250,14 +251,16 @@ def _process(
         return build_report_prompt(wu.payload["kind"], facts, feedback=wu.last_error)
 
     def call(wu: WorkUnit, prompt: str):
+        sent[wu.id] = prompt
         # WRK-06: 증적 묶음을 읽기 전용으로 열고, 웹 검색은 끈다.
         wanted = group_schema() if wu.payload["kind"] == KIND_GROUP else schema
         return worker.call(prompt, wanted, web_search=WEB_SEARCH_OFF, cwd=evidence)
 
     def validate(wu: WorkUnit, result) -> Validation:
         add_usage(project, result)
+        prompt = sent.pop(wu.id, None)
         if not result.ok:
-            return failed_call(result)
+            return failed_call(result, project, wu, prompt)
         if wu.payload["kind"] == KIND_GROUP:
             check = validate_groups(grouped_chains(wu), result.output)
         else:

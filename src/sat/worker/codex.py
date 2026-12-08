@@ -22,7 +22,7 @@ from pathlib import Path
 
 from sat.config import WEB_SEARCH_CACHED, WEB_SEARCH_OFF, Config
 from sat.ops import children
-from sat.orchestrator.queue import TOOL_FAILED
+from sat.orchestrator.queue import TOOL_FAILED, is_blocked
 
 CODEX_HOME_ENV = "CODEX_HOME"
 # 설정에 없어도 Codex가 기본으로 띄우는 MCP 서버.
@@ -47,6 +47,9 @@ _TRANSIENT_HINTS = (
 # 그 가운데 계정의 사용량 한도로 보이는 것. 기다려도 풀리지 않으면 작업 단위의 실패로 세지
 # 않고 단계를 멈춘다.
 _LIMIT_HINTS = ("usage limit", "rate limit", "too many requests", "quota")
+# 막힌 호출의 기록에 남기는 양의 한도. 명령의 출력은 원문의 줄이어서 길다.
+TRANSCRIPT_ITEMS_MAX = 400
+TRANSCRIPT_TEXT_MAX = 6000
 
 
 @dataclass(frozen=True)
@@ -70,6 +73,10 @@ class WorkerResult:
     # 워커 도구가 일을 시작하지 못했다(실행 파일을 띄우지 못했거나, 이벤트 하나 없이 죽었다).
     # 작업 단위의 탓이 아니다. 시도로 세지 않고 단계를 멈출 사유이다.
     unavailable: bool = False
+    # 모델 제공자의 안전 필터가 응답을 막았다.
+    blocked: bool = False
+    # 막힌 호출에서 워커가 막히기 전까지 끝낸 일 (`parse_transcript`). 그 밖에는 비어 있다.
+    transcript: tuple[dict, ...] = ()
     session_id: str | None = None
     usage: Usage = field(default_factory=Usage)
     tool_calls: int = 0
@@ -291,6 +298,49 @@ def parse_events(stdout: str) -> tuple[str | None, Usage, int, str | None]:
     return session_id, usage, tool_calls, failure
 
 
+def _clip(value) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    if len(text) <= TRANSCRIPT_TEXT_MAX:
+        return text
+    return text[:TRANSCRIPT_TEXT_MAX] + f"\n… (뒤의 {len(text) - TRANSCRIPT_TEXT_MAX:,}자를 줄임)"
+
+
+def parse_transcript(stdout: str) -> tuple[dict, ...]:
+    """이벤트에서 워커가 끝낸 일을 차례대로 읽는다. 호출이 막혔을 때 기록으로 남기려고 쓴다.
+
+    항목은 `{"type": 종류, ...}`이다. 글(`agent_message`, `reasoning`)에는 `text`, 명령
+    (`command_execution`)에는 `command`, `output`, `exit_code`, 웹 검색에는 `query`가 든다. 모르는
+    종류는 종류만 남긴다. 긴 글과 출력은 줄이고, 줄였음을 적는다.
+    """
+    items: list[dict] = []
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict) or event.get("type") != "item.completed":
+            continue
+        item = event.get("item")
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("type") or "unknown")
+        entry: dict = {"type": kind}
+        if kind == "command_execution":
+            entry["command"] = _clip(item.get("command") or "")
+            entry["output"] = _clip(item.get("aggregated_output") or "")
+            entry["exit_code"] = item.get("exit_code")
+        elif kind == "web_search":
+            entry["query"] = _clip(item.get("query") or "")
+        elif isinstance(item.get("text"), str):
+            entry["text"] = _clip(item["text"])
+        items.append(entry)
+    if len(items) > TRANSCRIPT_ITEMS_MAX:
+        dropped = len(items) - TRANSCRIPT_ITEMS_MAX
+        note = {"type": "omitted", "text": f"앞의 {dropped:,}개 항목을 줄였다"}
+        items = [note, *items[-TRANSCRIPT_ITEMS_MAX:]]
+    return tuple(items)
+
+
 def is_transient(message: str) -> bool:
     lowered = message.lower()
     return any(hint in lowered for hint in _TRANSIENT_HINTS)
@@ -390,6 +440,8 @@ class CodexRunner:
                     transient=result.transient,
                     limited=result.limited,
                     unavailable=result.unavailable,
+                    blocked=result.blocked,
+                    transcript=result.transcript,
                     session_id=result.session_id,
                     usage=result.usage,
                     tool_calls=result.tool_calls,
@@ -438,11 +490,14 @@ class CodexRunner:
                 return WorkerResult(ok=False, error=message, unavailable=True, **base)
             if done.returncode != 0 or failure is not None:
                 message = failure or f"종료 코드 {done.returncode}"
+                blocked = is_blocked(message)
                 return WorkerResult(
                     ok=False,
                     error=message,
                     transient=is_transient(message),
                     limited=is_limited(message),
+                    blocked=blocked,
+                    transcript=parse_transcript(done.stdout) if blocked else (),
                     **base,
                 )
             try:
